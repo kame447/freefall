@@ -75,6 +75,9 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
+        self._stt = None
+        self._stt_acquired = False
+        self._stt_prepare = None
         self.display = 0
         self.live = None
         # Set from session.create: the app the client aims input at, if any.
@@ -199,6 +202,37 @@ class Session:
             decider=self.cfg.decider,
         )
         await self.emit("computer.label.updated", label=self.status)
+        if not self.local:
+            self._prepare_stt()
+
+    def _prepare_stt(self):
+        if self.cfg.stt != "qwen-asr:ja":
+            return
+        if self._stt is None:
+            self._stt = make_stt(self.cfg.stt, self.cfg)
+        if not self._stt_acquired and callable(getattr(self._stt, "acquire", None)):
+            self._stt.acquire()
+            self._stt_acquired = True
+        if self._stt_prepare is not None and not self._stt_prepare.done():
+            return
+        prepare = getattr(self._stt, "prepare", None)
+        if not callable(prepare):
+            return
+        is_ready = getattr(self._stt, "is_ready", None)
+        if callable(is_ready) and is_ready():
+            return
+
+        async def _warm():
+            try:
+                await prepare()
+            except Exception:
+                pass
+
+        work = _warm()
+        try:
+            self._stt_prepare = asyncio.get_running_loop().create_task(work)
+        except RuntimeError:
+            work.close()
 
     def media(self, msg):
         kind, ts, seq = HEADER.unpack_from(msg)
@@ -214,6 +248,8 @@ class Session:
             if len(payload) % 2 or len(self.audio) + len(payload) > 24000 * 2 * 120:
                 self.audio.clear()
                 raise ValueError("invalid or oversized PCM16")
+            if not self.audio and payload:
+                self._prepare_stt()
             self.audio.extend(payload)
             return
         if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
@@ -690,7 +726,14 @@ class Session:
             cleanup.callback(self.tasks.close)
             if self.capture:
                 cleanup.callback(self.capture.stop)
+            if self._stt_acquired and self._stt is not None:
+                stt = self._stt
+                self._stt_acquired = False
+                cleanup.callback(stt.release)
             cleanup.push_async_callback(self.live_stop, notify=False)
+            if self._stt_prepare and not self._stt_prepare.done():
+                self._stt_prepare.cancel()
+                await asyncio.gather(self._stt_prepare, return_exceptions=True)
             await self.stop(False)
 
     async def call(self, op, **args):

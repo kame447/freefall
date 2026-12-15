@@ -296,3 +296,73 @@ def test_a_question_after_some_work_still_hands_over():
                                  dry_run=False, app_response_timeout_s=0.01)
     result = asyncio.run(brain.run("open the result"))
     assert result.status == "asked" and result.turns == 2 and len(provider.calls) == 2
+
+
+def _track_settle_waits(brain):
+    """Record every `wait_change_after` invoked by `_settle` (excluding background `_watch_app_response`)."""
+    waits = []
+    in_settle = 0
+    orig_settle = brain._settle
+    orig_wait = brain.ring.wait_change_after
+
+    async def tracked_settle():
+        nonlocal in_settle
+        in_settle += 1
+        try:
+            return await orig_settle()
+        finally:
+            in_settle -= 1
+
+    async def tracked_wait(t, timeout):
+        if in_settle:
+            waits.append((t, timeout))
+        return await orig_wait(t, timeout)
+
+    brain._settle = tracked_settle
+    brain.ring.wait_change_after = tracked_wait
+    return waits
+
+
+def test_settle_skips_duplicate_wait_on_same_dispatch_and_preserves_verification():
+    import time
+
+    scripts = ["click 10 10\n", 'done "clicked"\n']
+    decider = FakeDecider({"risk": 0, "step_done": 0.9})
+    brain, provider, backend, _ = make(
+        scripts, decider=decider, dry_run=False, app_response_timeout_s=0.12, early_done_threshold=None,
+    )
+    waits = _track_settle_waits(brain)
+    t0 = time.monotonic()
+    result = asyncio.run(brain.run("click it"))
+    elapsed = time.monotonic() - t0
+    assert result.status == "done" and result.turns == 2 and result.verified_p == 0.9
+    # Wait happened once for turn 1's click; turn 2's done-only _verify_done skipped the duplicate wait.
+    assert len(waits) == 1
+    assert elapsed < 0.22  # would be >= 0.24s if _settle waited twice
+    assert any("step_done" in c["questions"] for c in decider.calls)
+
+
+def test_settle_still_waits_for_each_new_mutating_dispatch():
+    scripts = ["click 10 10\n", 'click 20 20\ndone "clicked twice"\n']
+    decider = FakeDecider({"risk": 0, "step_done": 0.9})
+    brain, _, _, _ = make(
+        scripts, decider=decider, dry_run=False, app_response_timeout_s=0.02, early_done_threshold=None,
+    )
+    waits = _track_settle_waits(brain)
+    result = asyncio.run(brain.run("click twice"))
+    assert result.status == "done" and result.turns == 2 and result.verified_p == 0.9
+    assert len(waits) == 2
+    assert any("step_done" in c["questions"] for c in decider.calls)
+
+
+def test_settle_does_not_re_wait_after_non_mutating_turn():
+    scripts = ["click 10 10\n", "wait 1\n", 'done "ok"\n']
+    decider = FakeDecider({"risk": 0, "step_done": 0.9})
+    brain, _, _, _ = make(
+        scripts, decider=decider, dry_run=False, app_response_timeout_s=0.05, early_done_threshold=None,
+    )
+    waits = _track_settle_waits(brain)
+    result = asyncio.run(brain.run("click and wait"))
+    assert result.status == "done" and result.turns == 3 and result.verified_p == 0.9
+    assert len(waits) == 1
+    assert any("step_done" in c["questions"] for c in decider.calls)

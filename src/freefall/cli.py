@@ -919,6 +919,15 @@ def cmd_serve(args):
             return 2
     print(f"brain listening on ws://{args.host}:{args.port}/v1/session "
           f"(provider={cfg.provider} decider={cfg.decider})", flush=True)
+    import signal
+    import threading
+
+    prev_term = None
+    if sys.platform != "win32" and threading.current_thread() is threading.main_thread():
+        def _handle_term(signum, frame):
+            raise KeyboardInterrupt
+
+        prev_term = signal.signal(signal.SIGTERM, _handle_term)
     try:
         asyncio.run(serve(args.host, args.port, cfg))
     except OSError as exc:
@@ -931,6 +940,9 @@ def cmd_serve(args):
         raise
     except KeyboardInterrupt:
         return 0
+    finally:
+        if prev_term is not None:
+            signal.signal(signal.SIGTERM, prev_term)
 
 
 def cmd_mcp(args):

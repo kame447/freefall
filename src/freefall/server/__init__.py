@@ -180,10 +180,18 @@ def ws_logger() -> logging.Logger:
 async def serve(host, port, cfg):
     hub = Hub(cfg)
     path = socket_path(port)
-    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
-        if sys.platform == "win32":
-            control = await _start_windows_control(hub, path)
-        else:
-            control = await asyncio.start_unix_server(hub.control, path)
-        async with control:
-            await asyncio.Future()
+    try:
+        async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+            if sys.platform == "win32":
+                control = await _start_windows_control(hub, path)
+            else:
+                control = await asyncio.start_unix_server(hub.control, path)
+            async with control:
+                await asyncio.Future()
+    finally:
+        ssh_mod = sys.modules.get("freefall.providers.ssh_compatible")
+        if ssh_mod is not None:
+            ssh_mod.close_control_masters()
+        qwen_mod = sys.modules.get("freefall.audio.local_qwen")
+        if qwen_mod is not None:
+            qwen_mod.unload()

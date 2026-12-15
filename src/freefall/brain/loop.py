@@ -185,6 +185,8 @@ class Brain:
         self.task_from_partial = False
         self._done_summary: str | None = None
         self._last_dispatch_t: float | None = None
+        self._dispatch_seq: int = 0
+        self._settled_dispatch: tuple[int, float] | None = None
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
@@ -383,6 +385,7 @@ class Brain:
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
+            self._dispatch_seq += 1
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -745,8 +748,14 @@ class Brain:
 
     async def _settle(self) -> None:
         """Wait (bounded) until the screen shows a reaction to our last action."""
-        if not self.cfg.dry_run and self._last_dispatch_t is not None:
-            await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
+        dispatch_t = self._last_dispatch_t
+        if self.cfg.dry_run or dispatch_t is None:
+            return
+        key = (self._dispatch_seq, dispatch_t)
+        if self._settled_dispatch == key:
+            return
+        await self.ring.wait_change_after(dispatch_t, self.cfg.app_response_timeout_s)
+        self._settled_dispatch = key
 
     async def _app_state(self, frame: Frame) -> str:
         """Element names and values for a step_done question, so a decider
