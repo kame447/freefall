@@ -1,5 +1,6 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+import re
 import uuid
 from io import BytesIO
 
@@ -166,6 +167,11 @@ class WireSink(Executor):
         return ExecResult(cmd, posted_t=s.clock.now())
 
 
+def single_selection(task):
+    return (bool(re.search(r"(?:押して|タップして|クリックして|選んで|選択して|切り替えて|クリック|選択)(?:ください|ほしい|くれる)?[。！？!?. ]*$", task))
+            and not re.search(r"ダブル|連続|それから|続いて|次に|してから|[二三2-9]回|[二三2-9]つ", task))
+
+
 class SessionBrain(Brain):
     async def _dispatch(self, cmd, timing, frame, assessment=None):
         if cmd.verb == "point":
@@ -177,6 +183,16 @@ class SessionBrain(Brain):
             if assessment:
                 assessment.cancel()
             return
+        private = s.cfg.provider.startswith("private_ssh:")
+        if private and cmd.verb in MUTATING and (
+                getattr(self, "_selection_done", False)
+                or (cmd.verb in ("click", "double") and
+                    (getattr(self, "_clicked_frame", None) == frame.jpeg or
+                     (single_selection(self.task) and (cmd.verb == "double" or cmd.args.get("count", 1) > 1))))):
+            if assessment:
+                assessment.cancel()
+            self.feedback.append("Duplicate click blocked on the unchanged frame. Do not click again.")
+            return
         if not s.local:
             self.executor.held.keys = list(s.state.get("held", []))
         s.serial += 1
@@ -186,6 +202,11 @@ class SessionBrain(Brain):
         timing.extra["cmd_id"] = s.cmd_id
         await self.report(timing)
         error = timing.extra.get("error")
+        if private and cmd.verb in MUTATING and not error and timing.extra.get("verdict") != "deny":
+            if cmd.verb in ("click", "double"):
+                self._clicked_frame = frame.jpeg
+                if single_selection(self.task):
+                    self._selection_done = True
         if error or timing.extra.get("verdict") == "deny":
             self._done_summary = None
             self.interrupt("command rejected")

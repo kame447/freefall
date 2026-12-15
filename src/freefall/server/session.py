@@ -61,6 +61,8 @@ class Session:
         self.capabilities = set()
         self.acted = []  # (t, verb, line) for every acknowledged mutating command
         self.media_seq = 0
+        self.jpeg_received = 0
+        self.jpeg_accepted = 0
         self.frame_guard = None  # optional per-frame privacy check (privacy.FrameGuard)
         self.ax_windows = []  # target window rects from the last ax.result, frame px
         self.ax_frame = None  # [w, h] of the frame those rects belong to
@@ -172,6 +174,8 @@ class Session:
                 raise ValueError("invalid or oversized PCM16")
             self.audio.extend(payload)
             return
+        if kind == 1:
+            self.jpeg_received += 1
         if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
             raise ValueError("invalid frame kind or sequence")
         try:
@@ -212,6 +216,8 @@ class Session:
             ),
             seq=seq,
         )
+
+        self.jpeg_accepted += 1
 
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
@@ -417,7 +423,12 @@ class Session:
             from ..app_catalog import PREFIX, route
             from ..voice_intents import handle, intent
             phrase = PREFIX.sub("", t.title.strip())
-            if intent(phrase):
+            match = intent(phrase)
+            if match and match[0] == "question":
+                reply = memory.recall(phrase)
+                if reply:
+                    return reply
+            if match:
                 return await handle(self, b, phrase)
             reply = await route(self, t.title)
             if reply:
@@ -425,9 +436,10 @@ class Session:
             reply = memory.teach(t.title)
             if reply:
                 return reply
-            reply = memory.recall(t.title)
-            if reply:
-                return reply
+            # A note mentioning a word in a longer command must not swallow the command.
+            if (memory.norm(phrase) in {"記憶を見せて", "覚えたことを教えて"}
+                    or phrase.rstrip("。？?").endswith(("って何", "って何だっけ", "とは", "を思い出して"))):
+                return memory.recall(phrase)
         # Private app inventory, aliases and notes never enter remote planner hints.
         return None
 
@@ -601,6 +613,15 @@ class Session:
         if self.local and op in ("act", "decide") and not await self.ring.wait_first():
             raise ValueError("no screen frame")
         match op:
+            case "frame_status":
+                # Owner-only control diagnostics; never return image contents.
+                f = self.ring.newest()
+                return dict(
+                    jpeg_received=self.jpeg_received,
+                    jpeg_accepted=self.jpeg_accepted,
+                    latest_seq=f.seq if f else None,
+                    age_ms=max(0, round((self.clock.now() - f.t) * 1000)) if f else None,
+                )
             case "observe":
                 if not await self.ring.wait_first():
                     raise ValueError("no screen frame")

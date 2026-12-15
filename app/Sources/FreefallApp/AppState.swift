@@ -57,6 +57,7 @@ final class AppState: ObservableObject {
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
 
     @Published var status: ConnectionStatus = .off
+    @Published private var captureState: ScreenCaptureState = .disabled
     @Published var label: BuddyState = .idle
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
@@ -178,7 +179,8 @@ final class AppState: ObservableObject {
         cfg.capture.maxEdge = 1920
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
-        cfg.captureEnabled = screenEnabled && CGPreflightScreenCaptureAccess()
+        captureState = screenEnabled ? .starting : .disabled
+        cfg.captureEnabled = screenEnabled
         cfg.capture.includeOwnWindows = letModelSeeFreefall
         overlay.setVisibleToCapture(letModelSeeFreefall)
         cfg.speakLive = false
@@ -219,6 +221,10 @@ final class AppState: ObservableObject {
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
         s.events.commandDone = { [weak self] c, out in self?.commandDone(c, out) }
         s.events.clock = { [weak self] c in self?.clock(c) }
+        s.events.capture = { [weak self, weak s] state in
+            guard let self, let s, self.session === s, self.captureState != state else { return }
+            self.captureState = state
+        }
         s.events.log = { NSLog("Freefall: %@", $0) }
         status = .connecting
         session = s
@@ -288,8 +294,15 @@ final class AppState: ObservableObject {
         }
     }
     var readiness: String {
+        if screenEnabled {
+            switch captureState {
+            case .permissionRequired: return "画面収録の許可が必要です · 設定 → Privacy"
+            case .unavailable: return "画面を取得できません · 設定 → Privacy"
+            case .starting where status == .connected: return "最初の画面を待っています"
+            default: break
+            }
+        }
         if preferMic && !wakeEnabled && !listening { return "待ち受け停止中 · 設定 → Voice" }
-        if screenEnabled && !CGPreflightScreenCaptureAccess() { return "画面収録の許可が必要です · 設定 → Privacy" }
         if !AXIsProcessTrusted() { return "アクセシビリティの許可が必要です" }
         return wakeEnabled ? wakeNote : "テキスト入力 · Drive"
     }
@@ -305,6 +318,7 @@ final class AppState: ObservableObject {
         greeting?.stop()
         session?.close()
         session = nil
+        captureState = .disabled
         screenEnabled = false
         brainNote = nil
         status = .off

@@ -29,10 +29,17 @@ async def explain(session, brain, text, frame):
     from .providers._lab_ocr import labels
     bundle = foreground()
     manual = guide(bundle)
-    rows = await asyncio.to_thread(labels, frame)
+    from .app_catalog import settings
+    vision = settings().get("send_images") is True
+    try:
+        rows = [] if vision else await asyncio.to_thread(labels, frame)
+    except (ValueError, RuntimeError):
+        if not vision:
+            raise
+        rows = []
     if bundle != foreground() or session.stopping or session.guard_tripped():
         return "アプリが切り替わったので、もう一度お願いします。"
-    if not rows:
+    if not rows and not vision:
         return "画面の文字が読み取れませんでした。"
     # Keep relevant rows on dense screens, then restore layout order.
     terms = set(re.findall(r"[a-zA-Z]{3,}|[一-龯ァ-ヿ]{2,}", text + " " + manual))
@@ -47,9 +54,10 @@ async def explain(session, brain, text, frame):
         Message("user", json.dumps({"question": text, "reference": manual,
                                     "screen_xy_text": selected}, ensure_ascii=False)),
     ]
-    # Text-only completion. Never return model output to the action parser.
+    # Explanations never enter the action parser.
+    options = {"images": [frame], "reading": True} if vision else {}
     parts = []
-    async for part in brain.provider.stream(messages, max_tokens=190):
+    async for part in brain.provider.stream(messages, max_tokens=190, **options):
         parts.append(part)
     if session.stopping or session.guard_tripped() or bundle != foreground():
         return "画面の変更により案内を中止しました。"

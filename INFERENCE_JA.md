@@ -7,24 +7,33 @@
 | やりたいこと | 推奨する構成 | 処理する場所 |
 |---|---|---|
 | 日本語で呼びかける・登録済みアプリを開く | セットアップに含まれる Qwen3-ASR 1.7B 8bit ＋ macOS のアプリ検索 | Apple Silicon Mac |
-| アプリ名の候補を補う | 任意で Ollama ＋ qwen3:0.6b | 同じ Mac の 11434 番 |
+| アプリ名の候補を補う | インストール済みアプリ名との文字列比較（モデル不要） | Mac |
 | 画面の質問や操作案内・複数手順の計画 | まずは vLLM ＋ Qwen/Qwen3-8B を候補に | SSH で接続する自分の推論マシン |
 
 8B は日本語の指示と文字ベースの入力を試すための構成例です。最速・最高精度を保証する比較結果ではありません。空き GPU メモリ、コンテキスト長、同時利用数によって動作は変わります。公式の [Qwen モデルカード](https://huggingface.co/Qwen/Qwen3-8B) と [vLLM での配備](https://qwen.readthedocs.io/en/latest/deployment/vllm.html) も参照してください。
 
-Mac 側の Apple Vision が画面を文字と位置に変換します。現在の [接続処理](src/freefall/providers/private_ssh.py) はスクリーンショットそのものをモデルに渡しません。画像対応モデルに替えるだけでは、文字のないアイコンや図を理解できるようにはなりません。
+Mac 側の Apple Vision が画面を文字と位置に変換します。初期値では画像を送信しません。アイコンや図も判断させるには画像対応モデルと次の設定が必要です。
 
-## 任意 A｜Mac 内でアプリ名の候補を補う
+## 画面画像を使う場合
 
-[Ollama](https://ollama.com/library/qwen3:0.6b) を同じ Mac で起動し、`ollama pull qwen3:0.6b` を実行します。下記の設定ファイルに `"resolver": "qwen3:0.6b"` を追加します。この機能だけなら SSH の host と model は不要です。
+文字入力専用のモデルではこの設定は使えません。画像入力が有効なサーバーと、OpenAI 互換の image_url（JPEG の data URL）に対応する中継を用意してください。モデルが画像対応でもサーバーの画像機能がオフだと失敗します。
+
+既存の Private/config.json に次の項目を追加します。host、model は例なので実際に運用している SSH 接続名とモデル ID に置き換えてください。
 
 ```json
-{"resolver":"qwen3:0.6b","hotwords":["エディタ"]}
+{
+  "host": "my-gpu",
+  "model": "your-vision-model",
+  "send_images": true
+}
 ```
 
-近い候補のアプリ名を Mac 内の Ollama に渡します。推測だけでアプリを開くことはありません。毎回使う名前は [呼び名として登録](CUSTOMIZE_JA.md) すると確実です。
+- 有効にすると説明や判断のたびに、キャプチャした画面の JPEG が指定した SSH 先へ送られます。複数手順では繰り返し送ります。通知や別のウィンドウ、文字のマスキングでは隠せない内容も含まれます。信頼できるサーバーを使い、不要な画面は閉じてください。マイクの生音声は送信しません。
+- 「フリー、画面見て、何が見える？」は説明用です。操作を実行しません。「フリー、右の青いボタンを押して」は操作の依頼です。まず機密情報のない画面で説明を確認してください。選択対象や位置を誤認することがあります。
+- 画像の送信を止めるには send_images を false にするか項目を削除し、実行中のタスクを停止します。設定はリクエストごとに読みます。すべての画面取得を止める場合は Privacy の「画面を読み取る」をオフにします。
+- アプリ起動、定型キー操作、アプリ名の候補提示は、画像推論や Mac 内の言語モデルを呼びません。よく使う名前は[呼び名として登録](CUSTOMIZE_JA.md)できます。
 
-## 任意 B｜画面の説明・計画用の接続
+## 画面の説明・計画用の接続
 
 ### 1. 推論マシンでサーバーを準備する
 
@@ -65,7 +74,7 @@ mkdir -p "$HOME/Library/Application Support/Freefall/Private"
 nano "$HOME/Library/Application Support/Freefall/Private/config.json"
 ```
 
-新規なら下の JSON を貼り付けます。既存なら host と model の 2 項目を追加・更新し、resolver や hotwords は残します。nano では Control + O、Return で保存し、Control + X で終了します。
+新規なら下の JSON を貼り付けます。既存なら host と model の 2 項目を追加・更新し、hotwords は残します。旧版の resolver は不要です。nano では Control + O、Return で保存し、Control + X で終了します。
 
 ```json
 {

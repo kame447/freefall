@@ -89,7 +89,7 @@ struct OnboardingView: View {
             return Copy(title: "声で指示する", body: "⌥⇧Space の長押しかマイクボタンで録音します。音声は Mac 上で文字に変換します。文字入力だけでも使えます。",
                         pane: "Privacy_Microphone", waiting: "マイクの許可待ち")
         case .screen:
-            return Copy(title: "画面の文字を読み取る", body: "画面は Mac で読み取ります。指示を出すと、画面の文字と位置も設定した推論先 に送られます。機密情報は先に閉じてください。",
+            return Copy(title: "画面の文字を読み取る", body: "指示時に画面の文字・位置と、設定により画面画像をSSH先に送ります。機密情報は先に閉じてください。",
                         pane: "Privacy_ScreenCapture", waiting: "画面収録の許可待ち")
         case .accessibility:
             return Copy(title: "操作を許可する", body: "実際のクリックや入力に使います。最初は操作を実行しない Dry Run です。Esc を 2 回押すと停止します。",

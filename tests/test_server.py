@@ -478,3 +478,38 @@ def test_inspect_overlay_and_say():
             assert len(await result) == 2
 
     asyncio.run(run())
+
+
+def test_frame_status_reports_receipt_without_returning_pixels():
+    async def run():
+        hub = Hub(Config(provider="fake", decider="fake", stt="fake"))
+        with TemporaryDirectory(dir="/tmp") as tmp:
+            path = tmp + "/ws"
+            async with (
+                unix_serve(hub.websocket, path),
+                unix_connect(path, uri="ws://localhost/v1/session") as ws,
+            ):
+                await send(ws, "session.create", mode="dry-run")
+                await until(ws, "computer.label.updated", label="Listening")
+                session = next(iter(hub.sessions))
+                assert await session.call("frame_status") == dict(
+                    jpeg_received=0, jpeg_accepted=0, latest_seq=None, age_ms=None,
+                )
+                await ws.send(HEADER.pack(1, 0.5, 16) + b"not a JPEG")
+                await until(ws, "error", code="bad_event")
+                assert (await session.call("frame_status"))["jpeg_received"] == 1
+                assert (await session.call("frame_status"))["jpeg_accepted"] == 0
+                await ws.send(frame())
+                async with asyncio.timeout(3):
+                    assert await session.ring.wait_first()
+                status = await session.call("frame_status")
+                assert set(status) == {"jpeg_received", "jpeg_accepted", "latest_seq", "age_ms"}
+                assert (status["jpeg_received"], status["jpeg_accepted"], status["latest_seq"]) == (2, 1, 17)
+                assert status["age_ms"] >= 0
+                assert (await session.call("observe"))["seq"] == 17
+                await ws.send(frame(16))
+                await until(ws, "error", code="bad_event")
+                assert (await session.call("frame_status"))["jpeg_received"] == 3
+                assert (await session.call("frame_status"))["latest_seq"] == 17
+
+    asyncio.run(run())

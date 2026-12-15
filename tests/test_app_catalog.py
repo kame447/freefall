@@ -58,3 +58,15 @@ def test_launch_is_fixed_path_and_guarded(apps, monkeypatch):
     s.stopping = False
     asyncio.run(ac.route(s, "Alphaを開いて"))
     assert calls == [("/usr/bin/open", str(apps[0].path))]
+
+
+def test_suggestion_never_contacts_local_inference(apps, monkeypatch):
+    import http.client
+
+    def must_not_connect(*args, **kwargs):
+        pytest.fail("application-name matching must not contact local inference")
+
+    monkeypatch.setattr(http.client, "HTTPConnection", must_not_connect)
+    monkeypatch.setattr(ac, "settings", lambda: {"resolver": "qwen3:0.6b"})
+    assert ac.suggest("alphaa", apps) == "Alpha"
+    assert ac.suggest("無関係", apps) is None

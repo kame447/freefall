@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-import http.client
 import json
 import os
 from pathlib import Path
@@ -139,30 +138,12 @@ def save_alias(name, app):
 
 
 def suggest(name, apps):
-    # Only an installed, loopback model can suggest a name. Its output never launches anything.
+    # A fuzzy candidate is only a suggestion. It never runs a model or launches an app.
     roman = latin(name)
     def score(app):
         return max(SequenceMatcher(None, k, memory.norm(n)).ratio()
                    for n in app.names for k in (name, roman))
     ranked = sorted(apps, key=score, reverse=True)
-    model = settings().get("resolver")
-    if ranked and score(ranked[0]) >= .32 and model and re.fullmatch(r"qwen3:[0-9.]+b", model):
-        names = [a.names[0] for a in ranked[:24] if score(a) >= .32]
-        body = dict(model=model, stream=False, think=False, keep_alive="60s",
-                    options=dict(temperature=0, num_predict=24, num_ctx=4096),
-                    messages=[dict(role="system", content="日本語の呼び名をアプリ名に対応させる。候補から正式名だけを返す。不明なら?。"),
-                              dict(role="user", content=json.dumps(dict(query=name, choices=names), ensure_ascii=False))])
-        conn = http.client.HTTPConnection("127.0.0.1", 11434, timeout=8)
-        try:
-            conn.request("POST", "/api/chat", json.dumps(body, ensure_ascii=False).encode(),
-                         {"Content-Type": "application/json"})
-            reply = json.loads(conn.getresponse().read(32768))["message"]["content"].strip()
-            if reply in names and names.count(reply) == 1 and score(ranked[names.index(reply)]) >= .65:
-                return reply
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):
-            pass
-        finally:
-            conn.close()
     if ranked and score(ranked[0]) >= .68:
         return ranked[0].names[0]
     return None
@@ -187,6 +168,9 @@ async def route(session, text):
             return "アプリ名を確認できません。正式名で教えてください。"
         return None
     app = resolve(name, apps)
+    if not app and settings().get("send_images") is True and not memory.SENSITIVE.search(name):
+        # An unrecognized label may be a visible UI target.
+        return None
     if not app and name.startswith(("この", "その", "あの", "今の")):
         return None
     if not app:

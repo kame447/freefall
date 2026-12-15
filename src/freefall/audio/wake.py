@@ -28,6 +28,8 @@ def detect(text, command):
         called = PREFIX.match(text.strip())
         if called:
             phrase = text.strip()[called.end():].strip()
+            if re.match(r"^(?:素材|ダイヤル|ランス|タイム|プラン|ソフト|スペース)", phrase):
+                return ""
             if intent(phrase):
                 return "intent:" + phrase
         launch = standby(text)
@@ -36,7 +38,10 @@ def detect(text, command):
         # A direct, addressed request can continue to the regular session.
         # Never route free-form ambient speech just because it starts with "free".
         if called and re.match(r"^(?:フリー(?:フォール|ホール)?|ふりー)", text.strip()):
-            if re.search(r"(?:教えて|説明して|確認して|見て|探して|調べて|選んで|移動して|スクロールして|切り替えて|覚えて|って言ったら.{1,32})[！!。？?]*$", phrase):
+            separated = re.search(r"[、,。 ]$", called[0])
+            if separated and len(phrase.strip(" 。！？")) >= 2 and not re.search(r"(?:しないで|ないで|キャンセル|やめて)[。！]*$", phrase):
+                return "intent:" + phrase[:500]
+            if re.search(r"(?:して|押して|開いて|戻って|変えて|教えて|見て|選んで|切り替えて|覚えて|って言ったら.{1,32}|[てで]ください|[てで]くれる|お願い|ほしい|欲しい|[てで]みて|[てで]みよう|どう思う|[？?])[！!。？?]*$", phrase):
                 return "intent:" + phrase[:500]
         return ""
     if wake or clean in {"", "キャンセル", "ヤメテ", "取リ消シ", "ナンデモナイ", "ハイ", "ゴ視聴アリガトウゴザイマシタ"}:

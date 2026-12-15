@@ -5,6 +5,7 @@ from collections import deque
 from .lab_memory import norm
 
 _END = r"(?:を|に|へ)?(?:変えて|かえて|切り替えて|切りかえて|切替えて|移って|移動して|選択して|選択|選んで|開いて|ひらいて|表示して|戻って|して|行って|いって|見せて|押して|クリックして)?"
+VISUAL_LOOKUP = object()  # The current window does not expose a matching named tab via AX.
 _NUM = r"([1-9一二三四五六七八九])"
 _BROWSERS = {"com.brave.Browser", "com.google.Chrome", "com.apple.Safari",
              "org.mozilla.firefox", "com.microsoft.edgemac"}
@@ -35,14 +36,18 @@ def parse(s):
 def choose(rows, name):
     if isinstance(name, int):
         return rows[name-1 if name > 0 else -1] if len(rows) >= abs(name) else None
-    key = norm(name)
-    key = {"ギットハブ": "github", "ユーチューブ": "youtube", "チャットgpt": "chatgpt"}.get(key, key)
-    exact = [r for r in rows if norm(r.title or r.description) == key]
-    hits = exact or [r for r in rows if len(key) >= 2 and key in norm(r.title or r.description)]
+    hits = matching_titles(rows, name)
     return hits[0] if len(hits) == 1 else None
 
 
-def command(frame, name, bundle):
+def matching_titles(rows, name):
+    key = norm(name)
+    key = {"ギットハブ": "github", "ユーチューブ": "youtube", "チャットgpt": "chatgpt"}.get(key, key)
+    exact = [r for r in rows if norm(r.title or r.description) == key]
+    return exact or [r for r in rows if len(key) >= 2 and key in norm(r.title or r.description)]
+
+
+def command(frame, name, bundle, *, allow_visual_fallback=False):
     if isinstance(name, int) and bundle in _BROWSERS and name != 9:
         return "press cmd+" + str(9 if name == -1 else name)
     import ApplicationServices as ax
@@ -80,10 +85,20 @@ def command(frame, name, bundle):
                 groups.setdefault(signature, rows)
                 continue
         queue.extend(list(_attr(ax, el, "AXChildren") or [])[:60])
+    if not groups:
+        return VISUAL_LOOKUP if allow_visual_fallback and isinstance(name, str) else None
     if len(groups) != 1:
-        return None
+        return None  # Multiple AX groups are ambiguous: never hand them to a fallback.
     rows = next(iter(groups.values()))
-    tab = choose(rows, name)
+    if isinstance(name, str):
+        hits = matching_titles(rows, name)
+        if not hits:
+            return VISUAL_LOOKUP if allow_visual_fallback else None
+        if len(hits) != 1:
+            return None  # A title collision must still fail closed.
+        tab = hits[0]
+    else:
+        tab = choose(rows, name)
     if tab and bundle in _BROWSERS:
         # Browser hit testing may return the whole strip. Prefer a numbered key.
         index = rows.index(tab) + 1
