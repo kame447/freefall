@@ -6,7 +6,10 @@ import sys
 data = json.load(sys.stdin)
 if not data.get("stream"):
     sys.exit(2)
-conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=100)
+port = data.pop("_freefall_relay_port", 8000)
+if type(port) is not int or not 1 <= port <= 65535:
+    sys.exit(2)
+conn = http.client.HTTPConnection("127.0.0.1", port, timeout=100)
 conn.request("POST", "/v1/chat/completions", json.dumps(data, allow_nan=False).encode(),
              {"Content-Type": "application/json", "Accept": "text/event-stream"})
 response = conn.getresponse()

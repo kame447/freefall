@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ._lab_ocr import describe
 from .base import ProviderError, StreamTiming
+from .remote_model_lease import LeaseError
 
 MODEL = "configured"
 _MAX_RELAY_BYTES = 131072
@@ -25,6 +26,13 @@ if len(source) != size:
     raise SystemExit(2)
 exec(compile(source, "<freefall-relay>", "exec"))
 """
+
+
+def configured_loopback_port(cfg):
+    port = cfg.get("inference_port", 8000)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ProviderError("private_ssh: inference_port must be an integer from 1 to 65535")
+    return port
 
 
 def relay_packet(relay, request):
@@ -122,6 +130,24 @@ class LabProvider:
     coordinate_space = "pixels"
     supports_images = True
     supports_audio_in = False
+    model_lease = None
+    allow_model_lease_restart = False
+    _pinned_model_lease = None
+    _lease_attempted = False
+
+    async def prepare_model_for_request(self):
+        if self.model_lease is None:
+            return
+        if self._pinned_model_lease is not None:
+            if not self._pinned_model_lease.alive:
+                raise LeaseError("disconnected")
+            return
+        if self._lease_attempted:
+            # Never carry the text or screen from an old request into a new
+            # lease, even if a newer provider instance successfully reopens it.
+            raise LeaseError("request_expired")
+        self._lease_attempted = True
+        self._pinned_model_lease = await self.model_lease.ready(new_request=self.allow_model_lease_restart)
 
     async def stream(self, messages, *, images=(), tools=(), max_tokens=600, reading=False):
         self.timing = StreamTiming()
@@ -130,12 +156,20 @@ class LabProvider:
         host, name = cfg.get("host"), cfg.get("model")
         if not isinstance(host, str) or not host or host.startswith("-") or not name:
             raise ProviderError("Configure Private/config.json first")
+        await self.prepare_model_for_request()
+        if self._pinned_model_lease is not None and host != self._pinned_model_lease.endpoint.host:
+            raise LeaseError("profile_changed")
         request = await asyncio.to_thread(payload, messages, current_action_frame(images),
                                           max_tokens, vision=cfg.get("send_images") is True, reading=reading)
         request["model"] = name
         custom = Path.home() / "Library/Application Support/Freefall/Private/relay.py"
-        relay = (custom if custom.is_file() else Path(__file__).with_name("_lab_relay.py")).read_text(encoding="utf-8")
+        if custom.is_file():
+            relay = custom.read_text(encoding="utf-8")
+        else:
+            relay = Path(__file__).with_name("_lab_relay.py").read_text(encoding="utf-8")
+            request["_freefall_relay_port"] = configured_loopback_port(cfg)
         packet = relay_packet(relay, request)
+        await self.prepare_model_for_request()  # OCR preparation may have outlived the lease.
         process = await asyncio.create_subprocess_exec(
             "/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=7",
             "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "StrictHostKeyChecking=yes",
@@ -143,6 +177,7 @@ class LabProvider:
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
         try:
+            await self.prepare_model_for_request()  # Never send a pending packet after disconnect.
             async with asyncio.timeout(110):
                 process.stdin.write(packet)
                 await process.stdin.drain()

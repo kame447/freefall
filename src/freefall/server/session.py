@@ -364,8 +364,11 @@ class Session:
         decision = get_decider(decider or cfg.decider, cfg)
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
         sink.held.keys = list(self.state.get("held", []))
+        selected = get_provider(provider or cfg.provider, cfg)
+        if cfg.provider == "private_ssh:configured":
+            selected.model_lease = self.remote_model
         b = SessionBrain(
-            provider=get_provider(provider or cfg.provider, cfg),
+            provider=selected,
             decider=decision,
             ring=self.ring,
             executor=sink,
@@ -413,6 +416,10 @@ class Session:
         except Exception:
             self.mode = previous
             raise
+        if self.remote_model is not None:
+            # Only newly submitted explicit text/voice may retry a terminal
+            # lease. Task activation/replay does not grant this permission.
+            b.provider.allow_model_lease_restart = direct and key is None
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
@@ -489,10 +496,8 @@ class Session:
                 else:
                     await self.fresh()
                     if self.remote_model is not None:
-                        if self.remote_model.endpoint is None:
-                            raise LeaseError("invalid_host")
                         await self.label("Qwen 準備中")
-                        await self.remote_model.ready()
+                        await b.provider.prepare_model_for_request()
                         await self.label("Thinking")
                     result = await b.run(t.title)
                     self.tasks.note(result.summary or result.status, t.id)
@@ -503,8 +508,10 @@ class Session:
                     code=result.status,
                     message="Task ended without verification",
                 )
-        except LeaseError:
-            message = "研究室のQwenの起動を確認できませんでした。"
+        except LeaseError as error:
+            message = ("研究室のQwenを準備中です。今回の指示は実行していません。準備ができてから、もう一度指示してください。"
+                       if error.reason == "preparing" else
+                       "研究室のQwenの起動を確認できませんでした。今回の指示は実行していません。")
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             await self.emit("error", code="remote_model_unavailable", message=message)

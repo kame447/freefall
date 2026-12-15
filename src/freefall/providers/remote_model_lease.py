@@ -156,38 +156,70 @@ async def acquire(endpoint, *, ready_timeout=180, close_timeout=1, spawn=None):
 
 
 class AppModelLease:
-    """One opt-in lease for the local GUI brain, not for each user command."""
+    """Prepare in the background, and never resume an earlier request on a new lease."""
 
-    def __init__(self, endpoint, acquire_fn=acquire):
+    def __init__(self, endpoint, acquire_fn=acquire, *, request_wait=1.5):
         self.endpoint = endpoint
         self.acquire_fn = acquire_fn
+        self.request_wait = request_wait
         self.task = None
+        self.retiring = None
+        self.close_task = None
         self.closed = False
 
-    async def _prepare(self):
+    async def _prepare(self, retiring):
         try:
+            if retiring is not None:
+                await asyncio.shield(retiring)
+            if self.closed:
+                return LeaseError("disconnected")
             return await self.acquire_fn(self.endpoint)
         except LeaseError as error:
             return error
 
     def warm(self):
-        if not self.closed and self.task is None:
-            self.task = asyncio.create_task(self._prepare())
+        if not self.closed and self.endpoint is not None and self.task is None:
+            self.task = asyncio.create_task(self._prepare(None))
 
-    async def ready(self):
+    async def ready(self, *, new_request=False):
         if self.closed:
             raise LeaseError("disconnected")
+        if self.endpoint is None:
+            raise LeaseError("invalid_host")
         self.warm()
-        result = await asyncio.shield(self.task)
+        task = self.task
+        if new_request and task.done() and not task.cancelled():
+            prior = task.result()
+            failed = isinstance(prior, LeaseError)
+            if failed or not prior.alive:
+                # Replace only the terminal generation. Multiple concurrent
+                # new requests share this single acquisition.
+                retiring = self.retiring if failed else asyncio.create_task(prior.close())
+                self.retiring = retiring
+                self.task = task = asyncio.create_task(self._prepare(retiring))
+        try:
+            result = await asyncio.wait_for(asyncio.shield(task), self.request_wait)
+        except TimeoutError:
+            raise LeaseError("preparing") from None
+        if self.closed or task is not self.task:
+            raise LeaseError("disconnected")
         if isinstance(result, LeaseError):
-            raise result
+            raise LeaseError(result.reason)
         if not result.alive:
             raise LeaseError("disconnected")
+        return result
 
-    async def close(self):
-        self.closed = True
+    async def _close(self):
         if self.task is not None:
             self.task.cancel()
             result, = await asyncio.gather(self.task, return_exceptions=True)
             if isinstance(result, RemoteModelLease):
                 await result.close()
+        if self.retiring is not None:
+            await asyncio.gather(self.retiring, return_exceptions=True)
+
+    async def close(self):
+        self.closed = True
+        if self.close_task is None:
+            self.close_task = asyncio.create_task(self._close())
+        await asyncio.shield(self.close_task)

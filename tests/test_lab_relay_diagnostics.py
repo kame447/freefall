@@ -45,3 +45,13 @@ def test_relay_source_and_payload_use_stdin_without_dropping_buffered_json():
     assert r.stdout.decode().strip() == "日本語"
     bad = subprocess.run(cmd, input=b"\x00\x00\x00\x03ab", capture_output=True, timeout=2)
     assert bad.returncode == 2 and not bad.stdout
+
+
+def test_loopback_port_is_configurable_but_not_a_remote_url():
+    from freefall.providers.base import ProviderError
+    from freefall.providers.private_ssh import configured_loopback_port
+    assert configured_loopback_port({}) == 8000
+    assert configured_loopback_port({"inference_port": 9443}) == 9443
+    for invalid in [True, 0, 65536, -1, "9443", "https://example.invalid:9443"]:
+        with pytest.raises(ProviderError):
+            configured_loopback_port({"inference_port": invalid})
