@@ -343,7 +343,11 @@ final class AppState: ObservableObject {
             microphone = nextMic
             let nextScreen = CGPreflightScreenCaptureAccess()
             let nextInput = CGPreflightListenEventAccess()
-            if (nextScreen != screen && self.screenEnabled) || (nextInput && !input) {
+            // A newly installed poll can already have sampled changed permission,
+            // even though the existing session was configured under the old value.
+            let staleCapture = self.screenEnabled
+                && (self.session.map { $0.config.captureEnabled != nextScreen } ?? false)
+            if staleCapture || (nextScreen != screen && self.screenEnabled) || (nextInput && !input) {
                 self.connect()
             }
             screen = nextScreen
