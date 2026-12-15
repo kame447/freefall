@@ -62,6 +62,12 @@ def payload(messages, frame, max_tokens, *, vision=False, reading=False):
             "chat_template_kwargs": {"enable_thinking": False}, "max_tokens": min(600, max_tokens)}
 
 
+def current_action_frame(images):
+    # The planner parses clicks in the newest capture's coordinates. A crop
+    # from inspect has a different origin and must not become the base image.
+    return next((frame for frame in reversed(images) if not frame.meta.get("inspect_crop")), None)
+
+
 class LabProvider:
     name = "private_ssh:" + MODEL
     coordinate_space = "pixels"
@@ -75,7 +81,7 @@ class LabProvider:
         host, name = cfg.get("host"), cfg.get("model")
         if not isinstance(host, str) or not host or host.startswith("-") or not name:
             raise ProviderError("Configure Private/config.json first")
-        request = await asyncio.to_thread(payload, messages, images[0] if images else None,
+        request = await asyncio.to_thread(payload, messages, current_action_frame(images),
                                           max_tokens, vision=cfg.get("send_images") is True, reading=reading)
         request["model"] = name
         custom = Path.home() / "Library/Application Support/Freefall/Private/relay.py"

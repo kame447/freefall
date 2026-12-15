@@ -14,6 +14,7 @@ from PIL import Image
 from ..audio.stt import make_stt
 from ..brain import BrainConfig
 from ..capture.ring import FrameRing
+from ..providers.remote_model_lease import LeaseError
 from ..clock import SessionClock
 from ..decide import Question, get_decider
 from ..providers import get_provider
@@ -33,6 +34,7 @@ class Session:
         self.cfg = cfg
         self.id = "s_" + uuid.uuid4().hex
         self.clock = SessionClock()
+        self.remote_model = None
         self.ring = FrameRing(cfg.ring_size)
         self.tasks = TaskStore()
         self.mode = "dry-run"
@@ -267,6 +269,11 @@ class Session:
                 self.audio.clear()
             case "input.text.append":
                 await self.start(d["text"], direct=True)
+            case "input.standby.launch":
+                text = d.get("text")
+                if not isinstance(text, str) or not text.strip() or len(text) > 500:
+                    raise ValueError("invalid standby launch input")
+                self.start_standby_launch(text)
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -377,6 +384,9 @@ class Session:
                 frames_per_turn=cfg.frames_per_turn,
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
+                require_changed_completion_frame=(
+                    cfg.provider.startswith("private_ssh:") and self.mode == "drive" and not self.local
+                ),
             ),
         )
         if self.state:
@@ -417,6 +427,28 @@ class Session:
                 raise ValueError("waiting for a fresh frame")
             self.fresh_after = None
 
+    def start_standby_launch(self, text):
+        # Do not create a brain or a task for this bounded shortcut. If the
+        # app vanished or the alias no longer resolves, report that and stop.
+        self.idle()
+        if (not self.cfg.provider.startswith("private_ssh:") or self.local
+                or self.target_app or self.guard_tripped() or self.stopping):
+            raise ValueError("standby launch is not available")
+        self.validate_mode("drive")
+        if self.mode != "drive" or not self.consent:
+            raise ValueError("standby launch requires Drive and consent")
+        # Keep the WebSocket receive loop available for Stop or lost consent.
+        self.job = asyncio.create_task(self.finish_standby_launch(text))
+
+    async def finish_standby_launch(self, text):
+        from ..app_catalog import standby_launch
+        try:
+            async with asyncio.timeout(self.cfg.max_seconds):
+                reply = await standby_launch(self, text)
+            await self.emit("say", text=reply)
+        except Exception:
+            await self.emit("error", code="standby_launch", message="Cannot start app")
+
     async def lab_request(self, b, t, direct):
         from .. import lab_memory as memory
         if direct and not self.local and not self.guard_tripped():
@@ -456,6 +488,12 @@ class Session:
                     await self.emit("say", text=reply)
                 else:
                     await self.fresh()
+                    if self.remote_model is not None:
+                        if self.remote_model.endpoint is None:
+                            raise LeaseError("invalid_host")
+                        await self.label("Qwen 準備中")
+                        await self.remote_model.ready()
+                        await self.label("Thinking")
                     result = await b.run(t.title)
                     self.tasks.note(result.summary or result.status, t.id)
             if not reply and result.status != "done":
@@ -465,6 +503,11 @@ class Session:
                     code=result.status,
                     message="Task ended without verification",
                 )
+        except LeaseError:
+            message = "研究室のQwenの起動を確認できませんでした。"
+            self.stopped.add(t.id)
+            self.tasks.note(message, t.id)
+            await self.emit("error", code="remote_model_unavailable", message=message)
         except TimeoutError:
             message = "Task exceeded its time limit"
             self.stopped.add(t.id)

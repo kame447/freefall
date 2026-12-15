@@ -73,7 +73,7 @@ def test_lab_plan_with_missing_named_tab(monkeypatch, outcome):
            mode="drive", consent=outcome != "no_consent", validate_mode=lambda mode: None,
            clock=NS(now=lambda: 10 if outcome == "stale" else 1),
            fresh=fresh, ring=NS(newest=lambda: frame), cfg=NS(max_seconds=3, provider="private_ssh:configured"),
-           publish_tasks=nop, label=nop, emit=send, stopped=set(),
+           publish_tasks=nop, label=nop, emit=send, stopped=set(), remote_model=None,
            tasks=NS(note=lambda *args: None, done=lambda *args: None))
     s.lab_request = lambda brain, task, direct: Session.lab_request(s, brain, task, direct)
     phrase = "GitHubのタブに戻って"

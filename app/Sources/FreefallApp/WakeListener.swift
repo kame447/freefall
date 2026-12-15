@@ -16,6 +16,7 @@ final class WakeListener {
     var driveAllowed: () -> Bool = { false }
     var onWake: () -> Void = {}
     var onCommand: (String) -> Void = { _ in }
+    var onStandbyLaunch: (String) -> Void = { _ in }
     var onFailure: () -> Void = {}
 
     var trainingMode: UInt8 = 0
@@ -48,6 +49,7 @@ final class WakeListener {
         mic.stop()
         worker.terminationHandler = nil
         if worker.isRunning { worker.terminate() }
+        deadline = 0
         clear()
     }
 
@@ -127,17 +129,17 @@ final class WakeListener {
                         return
                     }
                     self.onStatus("待ち受け中")
-                    guard !reply.isEmpty else { return }
-                    if !command && (reply.hasPrefix("launch:") || reply.hasPrefix("intent:")) {
-                        guard allowOpen && self.driveAllowed() else {
-                            self.onStatus("初期設定を完了してください")
-                            return
-                        }
-                        self.onCommand(String(reply.dropFirst(7)))
-                        return
-                    }
-                    if command { self.onCommand(reply) }
-                    else if reply == "wake" {
+                    switch WakeReplyRoute.decide(reply, armed: command, driveWasAllowed: allowOpen,
+                                                      driveIsAllowed: self.driveAllowed()) {
+                    case .ignore:
+                        break
+                    case .driveRequired:
+                        self.onStatus("初期設定を完了してください")
+                    case .launch(let text):
+                        self.onStandbyLaunch(text)
+                    case .command(let text):
+                        self.onCommand(text)
+                    case .listen:
                         self.deadline = ProcessInfo.processInfo.systemUptime + 9
                         self.onStatus("指示をどうぞ")
                         self.onWake()

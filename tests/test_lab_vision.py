@@ -30,3 +30,15 @@ def test_screen_request_vs_action():
     assert single_selection("右の青いボタンを押して。")
     assert not single_selection("ダブルクリックして")
     assert not single_selection("2回クリックして")
+
+
+def test_private_ssh_uses_newest_action_frame_not_an_inspect_crop():
+    from freefall.providers.private_ssh import current_action_frame
+    from freefall.types import Frame
+    older = Frame(b"old", 320, 180, 1, seq=10)
+    latest = Frame(b"new", 320, 180, 2, seq=11)
+    crop = Frame(b"crop", 40, 30, 2, meta={"inspect_crop": True})
+    assert current_action_frame([older, latest, crop]) is latest
+    assert current_action_frame([latest]) is latest
+    assert current_action_frame([crop]) is None
+    assert current_action_frame([]) is None

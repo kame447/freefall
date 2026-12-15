@@ -281,7 +281,14 @@ public final class ClientSession {
         tap?.resetKillSwitch()
     }
 
-    public func sendText(_ text: String) {
+    public func sendText(_ text: String, standbyLaunch: Bool = false) {
+        if standbyLaunch {
+            guard !stopped else { return }
+            // A distinct event fails closed on older brains, unlike a flag
+            // they would ignore on input.text.append.
+            send(EventType.inputStandbyLaunch, ["text": text])
+            return
+        }
         resumeInput()
         send(EventType.inputTextAppend, ["text": text])
     }

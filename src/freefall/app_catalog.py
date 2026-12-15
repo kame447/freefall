@@ -181,6 +181,19 @@ async def route(session, text):
         pick = await asyncio.to_thread(suggest, name, apps)
         return (f"「{pick}」ですか？「{name}って言ったら{pick}」で登録できます。" if pick
                 else "アプリを特定できません。『呼び名って言ったらアプリの正式名』と教えてください。")
+    return await launch_resolved(session, app)
+
+
+async def standby_launch(session, text):
+    """An already-addressed standby shortcut must never become a planner task."""
+    name = opening(text)
+    app = resolve(name, await asyncio.to_thread(catalog)) if name else None
+    if not app:
+        return "アプリを特定できませんでした。もう一度指示してください。"
+    return await launch_resolved(session, app)
+
+
+async def launch_resolved(session, app):
     if session.mode != "drive" or not session.consent:
         return f"「{app.names[0]}」を認識しました。起動にはDriveが必要です。"
     if session.local or session.target_app or session.guard_tripped() or session.stopping:
