@@ -265,4 +265,34 @@ struct WakeRouteTests {
         #expect(step(quietChunk()).isEmpty)
         #expect(!sm.isWaitingForCommand)
     }
+
+    @Test func ambientFloorDoesNotDeafenQuietWakeAfterLoudSpeech() {
+        var sm = WakeStateMachine()
+        var now = 50.0
+        func step(_ chunk: Data, blocked: Bool = false) -> [WakeAction] {
+            now += 0.04
+            return sm.consume(chunk, now: now, blocked: blocked)
+        }
+
+        // 4 seconds (100 chunks) of loud unrelated conversation (RMS ~0.09)
+        for _ in 0..<100 { _ = step(voicedChunk(amplitude: 3000, marker: 3000)) }
+        var token1: UInt64?
+        for _ in 0..<WakeStateMachine.wakeQuietChunks {
+            for a in step(quietChunk()) {
+                if case .check(_, let t) = a { token1 = t }
+            }
+        }
+        #expect(token1 != nil)
+        #expect(sm.resolve(.noMatch, token: token1!, now: now, blocked: false).isEmpty)
+
+        // Immediately followed by a soft-spoken "フリー" (amplitude 260 -> RMS ~0.008)
+        for _ in 0..<8 { _ = step(voicedChunk(amplitude: 260, marker: 260)) }
+        var token2: UInt64?
+        for _ in 0..<WakeStateMachine.wakeQuietChunks {
+            for a in step(quietChunk()) {
+                if case .check(_, let t) = a { token2 = t }
+            }
+        }
+        #expect(token2 != nil)
+    }
 }

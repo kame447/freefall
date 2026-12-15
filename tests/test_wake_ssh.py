@@ -412,3 +412,119 @@ def test_japanese_continuous_and_solo_wake_against_local_bank(tmp_path):
     for idx, phrase in enumerate(("フリー素材を調べて", "フリーズした", "フリーダイヤルにかけて", "今日はフリーです", "スリー、閉じて", "ありがとう")):
         kind, _ = wake.find_wake(synth(f"neg_{idx}", phrase), bank, [])
         assert kind == "none", phrase
+
+
+def test_dtw_handles_elongation_freq_shift_and_rejects_head_tail_mismatch():
+    np = pytest.importorskip("numpy")
+    from freefall.audio import keyword, personal
+
+    rng = np.random.default_rng(42)
+    base = rng.normal(size=(16, 34))
+    base -= base.mean(axis=1, keepdims=True)
+    base /= np.linalg.norm(base)
+    samples = [(35, base), (38, base)]
+    neg = -base
+    bank = (
+        np.array([35, 35], dtype=float),
+        np.array([base, neg]),
+        np.array([True, False]),
+        np.array([True, False]),
+    )
+
+    # 1. Elongated tail (e.g. "フリーーー", 65 frames, tail bins stretched smoothly) still matches
+    smooth = np.stack([base[max(0, i - 1) : min(16, i + 2)].mean(axis=0) for i in range(16)])
+    smooth /= np.linalg.norm(smooth)
+    samples = [(35, smooth), (38, smooth)]
+    bank = (
+        np.array([35, 35], dtype=float),
+        np.array([smooth, -smooth]),
+        np.array([True, False]),
+        np.array([True, False]),
+    )
+    warp_idx = [0, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15, 15, 15]
+    elongated = smooth[warp_idx].copy()
+    elongated /= np.linalg.norm(elongated)
+    assert personal.matches((65, elongated), samples)
+    assert keyword.matches_bank((65, elongated), bank)
+
+    # 2. Slight log-frequency formant/tone shift (+1 bin) still matches
+    shifted = keyword.shift_freq(smooth, 1)
+    assert personal.matches((36, shifted), samples)
+    assert keyword.matches_bank((36, shifted), bank)
+
+    # 3. Confusable head mismatch (different leading consonant, same vowel tail) is rejected
+    bad_head = smooth.copy()
+    bad_head[:5] = -bad_head[:5]
+    bad_head /= np.linalg.norm(bad_head)
+    assert not personal.matches((36, bad_head), samples)
+    assert not keyword.matches_bank((36, bad_head), bank)
+
+    # 4. Confusable tail mismatch (same head, different coda) is rejected
+    bad_tail = smooth.copy()
+    bad_tail[11:] = -bad_tail[11:]
+    bad_tail /= np.linalg.norm(bad_tail)
+    assert not personal.matches((36, bad_tail), samples)
+    assert not keyword.matches_bank((36, bad_tail), bank)
+
+    # 5. Strong negative bank margin vetoes a borderline personal match
+    noisy = smooth * 0.80 + rng.normal(scale=0.025, size=(16, 34))
+    noisy /= np.linalg.norm(noisy)
+    assert personal.matches((36, noisy), samples, bank_margin=0.0)
+    assert not personal.matches((36, noisy), samples, bank_margin=-0.06)
+
+
+def test_natural_japanese_wake_variations_and_leading_tap_resilience(tmp_path):
+    np = pytest.importorskip("numpy")
+    scipy_signal = pytest.importorskip("scipy.signal")
+    import shutil
+    import subprocess
+    import wave
+    from freefall.audio import keyword, wake
+
+    bank = keyword.read_bank()
+    if bank is None or not shutil.which("say") or not shutil.which("afconvert"):
+        pytest.skip("local wake bank or macOS speech synthesizer unavailable")
+
+    def synth_raw(name, text, rate=180):
+        aiff = tmp_path / f"{name}.aiff"
+        wav = tmp_path / f"{name}.wav"
+        subprocess.run(["/usr/bin/say", "-v", "Kyoko", "-r", str(rate), "-o", str(aiff), text], check=True, timeout=20)
+        subprocess.run(
+            ["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@24000", "-c", "1", str(aiff), str(wav)],
+            check=True, timeout=20,
+        )
+        with wave.open(str(wav), "rb") as w:
+            return w.readframes(w.getnframes())
+
+    def pad(pcm):
+        return bytes(5760) + pcm + bytes(5760)
+
+    def shift_voice(pcm, factor):
+        x = np.frombuffer(pcm, dtype="<i2").astype(np.float64)
+        y = scipy_signal.resample_poly(x, int(round(100 * factor)), 100)
+        return np.clip(np.round(y), -32768, 32767).astype("<i2").tobytes()
+
+    # Unseen deeper voice (1.24x formant shift) with 5 enrolled crisp samples
+    enrolled = [keyword.features(pad(shift_voice(synth_raw(f"e_{i}", "フリー", r), 1.24))) for i, r in enumerate((200, 210, 220, 230, 240))]
+    base = shift_voice(synth_raw("base", "フリー", 215), 1.24)
+
+    # Quiet voice (0.02x amplitude)
+    quiet = np.clip(np.round(np.frombuffer(base, dtype="<i2").astype(np.float64) * 0.02), -32768, 32767).astype("<i2").tobytes()
+    assert wake.find_wake(pad(quiet), bank, enrolled) == ("solo", 0)
+
+    # Leading short desk tap (60 ms) + 100 ms gap before "フリー"
+    rng = np.random.default_rng(7)
+    tap = (rng.normal(0, 4000, 1440) * np.exp(-np.linspace(0, 6, 1440))).astype("<i2").tobytes()
+    assert wake.find_wake(pad(tap + bytes(4800) + base), bank, enrolled) == ("solo", 0)
+
+    # Deeper/slower voice variation (+11% deeper, slower rate)
+    deep_slow = shift_voice(synth_raw("deep", "フリー", 150), 1.36)
+    assert wake.find_wake(pad(deep_slow), bank, enrolled) == ("solo", 0)
+
+    # Unseen voice (bank-only, no personal profile) still triggers on natural "フリー"
+    assert wake.find_wake(pad(base), bank, []) == ("solo", 0)
+
+    # Confusable negatives must not trigger (even with personal samples)
+    for idx, phrase in enumerate(("スリー", "無理", "古い", "ブリーフ", "フリー素材を調べて", "フリーズした")):
+        neg_pcm = pad(shift_voice(synth_raw(f"neg_m_{idx}", phrase, 210), 1.24))
+        assert wake.find_wake(neg_pcm, bank, enrolled) == ("none", 0), phrase

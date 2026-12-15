@@ -57,7 +57,7 @@ public struct WakeStateMachine: Sendable {
     }
 
     private var phase: Phase = .idle(audio: Data(), voiced: 0, quiet: 0)
-    private var levels: [Double] = []
+    private var ambientFloor: Double = 0.001
     private var tokenCounter: UInt64 = 0
     private var wasBlocked = false
     private var muteUntil: TimeInterval = 0
@@ -115,10 +115,20 @@ public struct WakeStateMachine: Sendable {
     }
 
     private mutating func isVoiced(level: Double) -> Bool {
-        levels.append(level)
-        if levels.count > 100 { levels.removeFirst() }
-        let floor = levels.count < 25 ? 0.001 : levels.sorted()[levels.count / 6]
-        return level > max(0.00145, floor * 2.1)
+        let threshold = max(0.0011, ambientFloor * 1.95)
+        let voiced = level > threshold
+        // Asymmetric ambient floor: recover downward quickly in quiet rooms,
+        // adapt upward very slowly during speech so a 3-5 s sentence never
+        // raises the floor enough to deafen the next "フリー".
+        if level < ambientFloor {
+            ambientFloor = max(0.0004, 0.85 * ambientFloor + 0.15 * level)
+        } else if !voiced {
+            ambientFloor = 0.96 * ambientFloor + 0.04 * level
+        } else {
+            let capped = min(level, max(ambientFloor * 2.5, 0.004))
+            ambientFloor = 0.996 * ambientFloor + 0.004 * capped
+        }
+        return voiced
     }
 
     private static func trimPreRoll(_ data: Data) -> Data {
