@@ -1,4 +1,40 @@
-[Mac版のセットアップとアプリ起動 / Local assistant](LOCAL_ASSISTANT.md)
+# Freefall 日本語音声版 for Mac
+
+「フリー、メモを開いて」<br>
+「フリー、次のタブ」<br>
+「フリー、画面見て」
+
+キーボードを押さずに、声で Mac のアプリを開いたり、今の画面について質問したりできます。[Freefall](https://github.com/walidboulanouar/freefall) をベースにした非公式の実験版です。
+
+[セットアップ](LOCAL_ASSISTANT.md)　｜　[呼び名・よく使う操作の登録](CUSTOMIZE_JA.md)　｜　[推奨モデル・接続方法](INFERENCE_JA.md)
+
+## 動画と同じように試す
+
+Apple Silicon Mac、macOS 14 以降、Swift 6 の Command Line Tools、[uv](https://docs.astral.sh/uv/getting-started/installation/) が必要です。初回はモデルのダウンロードとビルドがあります。すでに Freefall を使っている方は先に [共有設定の注意点](LOCAL_ASSISTANT.md) を確認してください。
+
+```sh
+git clone --branch feature/local-assistant --single-branch https://github.com/kame447/freefall.git freefall-ja
+cd freefall-ja
+./scripts/setup-lab.sh
+open app/build/Freefall.app
+```
+
+アプリ起動だけなら Mac 1 台で試せます。初回の「操作をプレビュー」はスキップできます。「Driveで使い始める」を選ぶと実際の操作が有効になります。周囲の声でも反応します。操作の中止は Esc を 2 回、待ち受けの一時停止はメニューの「Freefallを稼働」をオフにします。
+
+## 自分用にする
+
+| 試したいこと | 最初の一歩 |
+|---|---|
+| 「日記」でメモを開く | 入力欄で「日記って言ったらメモ」と教えてから「フリー、日記を開いて」 |
+| 製品名を日本語で呼ぶ | 「ブレイブって言ったらBrave Browser」のように登録 |
+| 画面の設定項目を説明してもらう | [推論先を接続](INFERENCE_JA.md)して、対象アプリを前面に出す |
+| よく使うアプリの操作を教える | [アプリ別の Markdown](CUSTOMIZE_JA.md) に手順と注意点を書く |
+
+音声認識は Mac の Qwen3-ASR、画面の文字認識は Apple Vision です。画面説明や複雑な操作計画には、指示や画面上の文字・座標などを設定した SSH 先に送ります。個人の呼び名、操作メモ、接続先はこのリポジトリに含めていません。
+
+このブランチの初期設定、許可、送信データについては [日本語版ガイド](LOCAL_ASSISTANT.md) を参照してください。以下はベースになった上流版の説明です。インストール手順、対応プロバイダー、キー操作、マイクの動作は日本語版と異なります。
+
+---
 
 <h1 align="center">
   <picture>
