@@ -1,9 +1,3 @@
-> [!TIP]
-> X の動画で「フリー」と呼びかけて Mac を操作する日本語版を見た方へ
-> [動画版を開く](https://github.com/kame447/freefall/tree/feature/local-assistant) ｜ [導入手順](https://github.com/kame447/freefall/blob/feature/local-assistant/LOCAL_ASSISTANT.md) ｜ [呼び名と操作の教え方](https://github.com/kame447/freefall/blob/feature/local-assistant/CUSTOMIZE_JA.md) ｜ [推奨モデルと接続](https://github.com/kame447/freefall/blob/feature/local-assistant/INFERENCE_JA.md)
->
-> アプリ起動は Apple Silicon Mac だけで試せます。動画版は `feature/local-assistant` ブランチにあります。このページの main をそのままダウンロードすると別の版になります。
-
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/freefall-logo-dark.png">
@@ -158,6 +152,8 @@ Freefall for Mac is a menu-bar app in `app/` (Swift, macOS 14 or later). It capt
 make app                             # .venv brain + app/build/Freefall.app, ad-hoc signed
 make app-debug                       # same with a faster debug build
 ```
+
+Every ad-hoc build has a new signature, and macOS ties Screen Recording, Accessibility, Input Monitoring and Microphone to it, so after a rebuild those permissions quietly stop working (System Settings still shows them on, for the old build). If you rebuild often, use `make app-stable`: it creates a self-signed signing identity in its own keychain on the first run (`app/scripts/local-identity.sh`) and signs every later build with it, so the permissions you grant once are kept. The identity stays on your Mac and is not a Developer ID. Switching an existing install from ad-hoc to `make app-stable` needs one last round of granting.
 
 When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by default), the app starts the brain from this folder's `.venv` (or with `uv run`) using the model you picked, and stops it when you quit. The key you paste in onboarding or Settings is stored in your login Keychain and handed only to that brain process, as its environment: never over the network, never to files or logs. Saving a key or picking another model restarts that brain, so a pasted key works right away. If something is missing, the popover says what to run. The brain's log is `~/Library/Logs/Freefall/brain.log`.
 
