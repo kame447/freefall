@@ -12,8 +12,13 @@ let cltFrameworks = "/Library/Developer/CommandLineTools/Library/Developer/Frame
 let hasCLTTesting = FileManager.default.fileExists(atPath: cltFrameworks + "/Testing.framework")
 // The CLT copy of _Testing_Foundation ships without a module, so the
 // Testing+Foundation cross-import overlay is turned off.
-let testSwift: [SwiftSetting] = v5 + (hasCLTTesting
+var testSwift: [SwiftSetting] = v5 + (hasCLTTesting
     ? [.unsafeFlags(["-F", cltFrameworks, "-Xfrontend", "-disable-cross-import-overlays"])] : [])
+// Swift Build with CLT 27.2 doesn't automatically locate TestingMacros.
+let cltTestingMacros = "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"
+if hasCLTTesting && FileManager.default.fileExists(atPath: cltTestingMacros) {
+    testSwift.append(.unsafeFlags(["-load-plugin-library", cltTestingMacros]))
+}
 let testLink: [LinkerSetting] = hasCLTTesting ? [.unsafeFlags(["-F", cltFrameworks, "-Xlinker", "-rpath", "-Xlinker", cltFrameworks])] : []
 
 let package = Package(

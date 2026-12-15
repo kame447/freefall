@@ -2,6 +2,9 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
+// CLT 27.2 ships the property wrapper but not the SwiftUI State macro.
+typealias ViewState<Value> = SwiftUI.State<Value>
+
 typealias P = Theme.Palette
 typealias T = Theme.Typography
 

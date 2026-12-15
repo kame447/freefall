@@ -21,7 +21,7 @@ struct SettingsView: View {
     }
 
     @ObservedObject var state: AppState
-    @State var pane: Pane? = .general
+    @ViewState var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
 
     var body: some View {
@@ -164,8 +164,8 @@ struct SettingsView: View {
         }
     }
 
-    @State var keyDraft = KeychainDraft()
-    @State var keyAccount = "OPENAI_API_KEY"
+    @ViewState var keyDraft = KeychainDraft()
+    @ViewState var keyAccount = "OPENAI_API_KEY"
 
     var models: some View {
         Form {
@@ -274,7 +274,10 @@ struct SettingsView: View {
             Section(header: FormHeader("Voice")) {
                 LabeledContent("Microphone") { Text("System default").foregroundStyle(P.ink2) }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone opens while you hold the talk keys, and stays open while Live is on.").font(T.callout).foregroundStyle(P.ink2)
+                Toggle("「フリー」で呼び出す", isOn: $state.wakeEnabled)
+                Text("呼びかけはMac内で判定します。応答音の後に指示を話すと、手動録音と同じ経路で処理します。Live中は待ち受けを休止します。")
+                    .font(T.callout).foregroundStyle(P.ink2)
+                if state.wakeEnabled { Text(state.wakeNote).font(T.callout) }
             }
             Section(header: FormHeader("Spoken replies")) {
                 Toggle("Speak replies", isOn: $state.voiceOn)

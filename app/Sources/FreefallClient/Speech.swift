@@ -79,6 +79,7 @@ public final class SystemSpeech: SpeechEngine {
         synth.speak(u)  // queued after anything still speaking
     }
 
+    public var isSpeaking: Bool { synth.isSpeaking }
     public func stop() { synth.stopSpeaking(at: .immediate) }
 
     /// Installed voices for the Settings picker: (identifier, "Name (language)").

@@ -1,3 +1,31 @@
+# 「フリー」で Freefall を呼び出す
+
+[本家 Freefall](https://github.com/walidboulanouar/freefall) の Mac 版に、声で録音を始める機能を追加しています。「フリー」とだけ呼び、応答音の後に「次のタブに移動して」のように指示します。手動録音と同じ設定・モデル・操作モードを使います。
+
+## 呼びかけを有効にする
+
+macOS 14 以降、Swift 6 以上の Command Line Tools、[uv](https://docs.astral.sh/uv/) と macOS の日本語音声が必要です。Freefall を終了してから実行してください。既存の環境がある場合は、共有の `~/Library/Application Support/Freefall/brain.json` が新しいフォルダを指すよう更新されます。
+
+```sh
+git clone https://github.com/kame447/freefall.git freefall-mac
+cd freefall-mac
+uv venv --python 3.13 .venv
+./scripts/install.sh
+uv pip install --python .venv/bin/python -e '.[wake]'
+.venv/bin/python scripts/build_wake_bank.py
+open app/build/Freefall.app
+```
+
+1. 本家と同じ方法でモデルと音声入力を設定し、マイクボタンで指示が通ることを確認します。
+2. Settings → Voice の「フリー」で呼び出す設定をオンにし、マイクの使用を許可します。
+3. 「フリー」と呼んで応答を待ち、数秒以内に指示を話します。最初は Dry-run で確認してください。
+
+待ち受け中は Mac 上で音の特徴だけを照合します。本人認証ではないため、周囲の声にも反応することがあります。呼びかけ後の指示は通常の音声入力と同じ送信先で処理されます。Live 中と手動録音中は待ち受けを休止します。
+
+日本語の文字起こしには [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) もおすすめです。利用するには別途、音声文字起こし用の互換 API などを用意してください。標準の文字起こし設定と操作用 AI の選択肢は本家と同じです。
+
+---
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/freefall-logo-dark.png">
@@ -7,7 +35,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml"><img src="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/kame447/freefall/actions/workflows/ci.yml"><img src="https://github.com/kame447/freefall/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
 </p>
@@ -20,12 +48,12 @@
 
 Freefall is a voice and screen agent for macOS that works with any model: OpenAI, Anthropic, Google Gemini, OpenRouter or a model running on your own machine. It streams your screen and your voice, starts acting while you are still talking, and hands quick judgments to a fast decision model so the big model only plans.
 
-## Try it in 60 seconds
+## Standard setup without hands-free wake
 
 You need macOS 14 or later, the Command Line Tools (`xcode-select --install`, no Xcode) and Python 3.11+ or [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/walidboulanouar/freefall && cd freefall
+git clone https://github.com/kame447/freefall.git && cd freefall
 make app                      # Python brain in .venv + Freefall.app, one command
 open app/build/Freefall.app
 ```
@@ -333,7 +361,7 @@ While Freefall runs, it streams your screen to the model you pick, like other sc
 | What | Whole screen (default) | Private mode (one app) |
 |---|---|---|
 | Screen frames | Every window on the display you use | That app's windows only, the rest black |
-| Voice | While you hold ⌃Space, or always while Live is on | Same |
+| Voice | While you hold ⌃Space, during the instruction after a wake cue, or while Live is on | Same |
 | Accessibility text | The app being acted on; never password fields | That app only; never password fields |
 
 | Who gets it | What | How often |

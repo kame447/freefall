@@ -139,6 +139,7 @@ public final class ClientSession {
     }
 
     /// Silence now (talk shortcut, Esc). Queued lines are dropped too.
+    public var isSpeaking: Bool { (speaker as? SystemSpeech)?.isSpeaking == true }
     public func stopSpeaking() { speaker?.stop() }
 
     /// One Esc: stop talking and wipe the drawings. Esc twice still stops everything.
