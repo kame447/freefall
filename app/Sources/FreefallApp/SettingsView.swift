@@ -100,7 +100,7 @@ struct SettingsView: View {
                 if case .unreachable = state.status { Button("再接続") { state.connect() } }
             }
             if let note = state.brainNote { Text(note).font(T.callout).foregroundStyle(P.ink2) }
-            LabeledContent("操作の計画") { Text("private_ssh  ·  configured").font(T.mono) }
+            LabeledContent("操作の計画") { Text("SSH · ローカルモデル").font(T.mono) }
             LabeledContent("文字・音声認識") { Text("この Mac  ·  Vision / Qwen3-ASR") }
             Text("操作の指示と画面の文字・位置を SSH で設定した推論先 に渡します。画像と音声は Mac 内で処理します。クラウド API には接続しません。")
                 .font(T.callout).foregroundStyle(P.ink2)
@@ -131,7 +131,7 @@ struct SettingsView: View {
     var privacy: some View {
         Form {
             Section(header: FormHeader("What the model sees")) {
-                Toggle("画面の読み取り（今回の起動中）", isOn: $state.screenEnabled)
+                Toggle("画面を読み取る", isOn: $state.preferScreen)
                 Text("画面収録の許可が必要です。アプリ起動と呼びかけはオフでも使えます。").font(T.callout)
                 Toggle("Let the model see Freefall", isOn: $state.letModelSeeFreefall)
                 Text("画面内の文字も設定した推論先 に渡るため、機密情報を含むウィンドウは事前に閉じてください。").font(T.callout).foregroundStyle(P.ink2)
@@ -167,7 +167,7 @@ struct SettingsView: View {
     var voice: some View {
         Form {
             Section(header: FormHeader("Voice")) {
-                Toggle("「フリー」「フリーホール」でも待ち受け", isOn: $state.wakeEnabled)
+                Toggle("「フリー」などで待ち受け", isOn: $state.preferMic)
                 Text("Mac内で常時マイクを使用。「フリー」「フリーホール」「フリーフォール」のいずれかを単独で呼び、『はい』の後、約8秒以内に話し始めてください。次の一言が指示になります。周囲の声でも反応します。手動録音後は待ち受けに戻ります。").font(T.callout)
                 Button("記憶フォルダを開く") {
                     NSWorkspace.shared.open(BrainProcess.installURL.deletingLastPathComponent().appendingPathComponent("Memory"))

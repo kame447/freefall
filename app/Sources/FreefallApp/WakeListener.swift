@@ -115,7 +115,7 @@ final class WakeListener {
                     guard self.mic.running, !self.blocked() else { return }
                     self.onStatus("待ち受け中")
                     guard !reply.isEmpty else { return }
-                    if !command && reply.hasPrefix("launch:") {
+                    if !command && (reply.hasPrefix("launch:") || reply.hasPrefix("intent:")) {
                         guard allowOpen && self.driveAllowed() else {
                             self.onStatus("初期設定を完了してください")
                             return

@@ -37,10 +37,8 @@ def labels(frame):
             y = round((1 - box.origin.y - box.size.height / 2) * frame.height)
             if 0 <= x < frame.width and 0 <= y < frame.height:
                 entries.append((x, y, text[:100]))
-            if len(entries) == 96:
-                break
         return entries
 
 
 def describe(frame):
-    return json.dumps(labels(frame), ensure_ascii=False)
+    return json.dumps(labels(frame)[:160], ensure_ascii=False)

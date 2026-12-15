@@ -414,7 +414,11 @@ class Session:
     async def lab_request(self, b, t, direct):
         from .. import lab_memory as memory
         if direct and not self.local and not self.guard_tripped():
-            from ..app_catalog import route
+            from ..app_catalog import PREFIX, route
+            from ..voice_intents import handle, intent
+            phrase = PREFIX.sub("", t.title.strip())
+            if intent(phrase):
+                return await handle(self, b, phrase)
             reply = await route(self, t.title)
             if reply:
                 return reply

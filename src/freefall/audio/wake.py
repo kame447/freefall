@@ -4,7 +4,8 @@ import re
 import sys
 import unicodedata
 
-from ..app_catalog import settings, standby
+from ..app_catalog import settings, standby, PREFIX
+from ..voice_intents import intent
 from .keyword import assess, read_bank
 from .local_qwen import _load, _recognize
 
@@ -21,7 +22,14 @@ def detect(text, command):
     clean = "".join(chr(ord(c)+96) if "ぁ" <= c <= "ゖ" else c for c in clean)
     wake = clean in {"フリー", "クリー", "フリィ", "フリーホル", "フリーホオル", "free", "フリーフォール", "フリーフォル", "フリーホール", "フリーコール", "freefall"}
     if not command:
-        return "wake" if wake else standby(text)
+        if wake:
+            return "wake"
+        called = PREFIX.match(text.strip())
+        if called:
+            phrase = text.strip()[called.end():].strip()
+            if intent(phrase):
+                return "intent:" + phrase
+        return standby(text)
     if wake or clean in {"", "キャンセル", "ヤメテ", "取リ消シ", "ナンデモナイ", "ハイ", "ゴ視聴アリガトウゴザイマシタ"}:
         return ""
     return text.strip()[:500]
@@ -33,7 +41,10 @@ def classify(audio, command, bank):
     cue = assess(audio, bank)
     if cue == "wake":
         return "wake"
-    result = detect(_recognize(audio, 24000, vocabulary()), False)
+    text = _recognize(audio, 24000, vocabulary())
+    result = detect(text, False)
+    if not result and PREFIX.match(text.strip()):
+        result = detect(_recognize(audio, 24000), False)
     if result == "wake" and cue == "uncertain":
         return ""
     return result

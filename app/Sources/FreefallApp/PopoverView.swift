@@ -17,17 +17,12 @@ struct PopoverView: View {
             if let note = state.brainNote, state.status != .connected {
                 brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
             }
-            Toggle("「フリー」などで待ち受け", isOn: $state.wakeEnabled)
-                .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 14).padding(.bottom, 6)
-            Text(state.wakeEnabled ? state.wakeNote : (MicStreamer.permission == .authorized ? "待ち受け停止中" : "マイクの許可が必要です。設定 → Privacy"))
-                .font(T.caption).foregroundStyle(P.ink2).padding(.bottom, 6)
-            Toggle("画面を読み取る", isOn: $state.screenEnabled)
-                .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 14).padding(.bottom, 6)
-            if state.screenEnabled && !CGPreflightScreenCaptureAccess() {
-                Text("画面収録の許可を確認できません。設定 → Privacy").font(T.caption)
+            Toggle("Freefallを稼働", isOn: Binding(get: { state.running }, set: { state.setRunning($0) }))
+                .toggleStyle(.switch).padding(.horizontal, 14).padding(.bottom, 6)
+            if state.running {
+                Text(state.readiness).font(T.caption).foregroundStyle(P.ink2).padding(.bottom, 8)
+                askField.padding(.horizontal, 14).padding(.bottom, 10)
             }
-            askField.padding(.horizontal, 14)
-            mode.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 12)
             if let t = state.current {
                 Divider().overlay(P.hairline)
                 now(t).padding(14)
@@ -42,6 +37,7 @@ struct PopoverView: View {
     }
 
     var statusText: (String, Color) {
+        if !state.running { return ("一時停止中", P.ink3) }
         switch state.status {
         case .off: return ("Not connected", P.ink3)
         case .connecting: return ("接続中", P.hold)
@@ -113,18 +109,6 @@ struct PopoverView: View {
         .frame(height: 40)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.field).fill(P.surfaceSunken))
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.field).stroke(askFocused ? P.canopy.opacity(0.6) : P.hairline, lineWidth: askFocused ? 1.5 : 0.5))
-    }
-
-    var mode: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Label("private_ssh", systemImage: "desktopcomputer").font(T.label)
-                Spacer()
-                Text("SSH  ·  日本語音声").font(T.caption).foregroundStyle(P.ink2)
-            }.padding(.bottom, 3)
-            Text(AXIsProcessTrusted() ? "Drive  ·  Escを2回で停止" : "Drive  ·  アクセシビリティの許可が必要です")
-                .font(T.callout).foregroundStyle(P.ink2)
-        }
     }
 
     func now(_ t: TaskRecord) -> some View {
@@ -205,10 +189,9 @@ struct PopoverView: View {
 
     var footer: some View {
         HStack(spacing: 14) {
-            Button("History", action: openHistory).buttonStyle(LinkButton())
-            Button("Settings", action: openSettings).buttonStyle(LinkButton())
+            Button("履歴", action: openHistory).buttonStyle(LinkButton())
             Spacer()
-            Button("Quit") { NSApp.terminate(nil) }.buttonStyle(LinkButton())
+            Button("終了") { NSApp.terminate(nil) }.buttonStyle(LinkButton())
         }
     }
 

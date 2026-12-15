@@ -120,6 +120,7 @@ final class AppState: ObservableObject {
 
     /// Start the local brain if needed (and allowed), then open the session.
     func connect() {
+        guard running else { return }
         let attempt = UUID()
         connectionAttempt = attempt
         session?.close()
@@ -174,6 +175,7 @@ final class AppState: ObservableObject {
         session?.close()
         var cfg = SessionConfig()
         cfg.brainURL = url
+        cfg.capture.maxEdge = 1920
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
         cfg.captureEnabled = screenEnabled && CGPreflightScreenCaptureAccess()
@@ -224,6 +226,7 @@ final class AppState: ObservableObject {
     }
 
     func ask(_ text: String) {
+        guard running else { return }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         if let session, status == .connected {
@@ -270,6 +273,44 @@ final class AppState: ObservableObject {
         discardVoice()
     }
 
+    @Published private(set) var running = true
+    @Published var preferMic = UserDefaults.standard.object(forKey: "preferMic") as? Bool ?? true {
+        didSet {
+            defaults.set(preferMic, forKey: "preferMic")
+            resumeWake = false
+            if running { wakeEnabled = preferMic }
+        }
+    }
+    @Published var preferScreen = UserDefaults.standard.object(forKey: "preferScreen") as? Bool ?? true {
+        didSet {
+            defaults.set(preferScreen, forKey: "preferScreen")
+            if running { screenEnabled = preferScreen }
+        }
+    }
+    var readiness: String {
+        if preferMic && !wakeEnabled && !listening { return "待ち受け停止中 · 設定 → Voice" }
+        if screenEnabled && !CGPreflightScreenCaptureAccess() { return "画面収録の許可が必要です · 設定 → Privacy" }
+        if !AXIsProcessTrusted() { return "アクセシビリティの許可が必要です" }
+        return wakeEnabled ? wakeNote : "テキスト入力 · Drive"
+    }
+
+    func setRunning(_ value: Bool) {
+        guard value != running else { return }
+        running = value
+        if value { startReady(); return }
+        permissionTimer?.invalidate()
+        permissionTimer = nil
+        connectionAttempt = UUID()
+        stop()
+        greeting?.stop()
+        session?.close()
+        session = nil
+        screenEnabled = false
+        brainNote = nil
+        status = .off
+        for i in tasks.indices where tasks[i].state == "active" { tasks[i].state = "stopped" }
+    }
+
     @Published var screenEnabled = false {
         didSet {
             if screenEnabled != oldValue && session != nil { connect() }
@@ -281,10 +322,10 @@ final class AppState: ObservableObject {
     private var micRequestPending = false
 
     func startReady() {
-        guard onboarded, driveConsent else { return }
+        guard running, onboarded, driveConsent else { return }
         defaults.set("drive", forKey: "mode")
-        screenEnabled = true
-        if !wakeEnabled { wakeEnabled = true }
+        screenEnabled = preferScreen
+        if preferMic && !wakeEnabled { wakeEnabled = true }
         if session == nil || forcedMode != nil || status != .connected {
             forcedMode = nil
             connect()
@@ -296,7 +337,7 @@ final class AppState: ObservableObject {
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let self else { return }
             let nextMic = MicStreamer.permission
-            if microphone != nextMic && nextMic == .authorized && !self.listening {
+            if self.running && self.preferMic && microphone != nextMic && nextMic == .authorized && !self.listening {
                 self.wakeEnabled = true
             }
             microphone = nextMic
@@ -329,7 +370,7 @@ final class AppState: ObservableObject {
                 AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
                     DispatchQueue.main.async {
                         self?.micRequestPending = false
-                        if granted { self?.wakeEnabled = true }
+                        if granted && self?.running == true && self?.preferMic == true { self?.wakeEnabled = true }
                     }
                 }
             }
@@ -359,7 +400,7 @@ final class AppState: ObservableObject {
             answer.voice = AVSpeechSynthesisVoice(language: "ja-JP")
             self.speech.speak(answer)
         }
-        listener.onCommand = { [weak self] text in self?.ask(text) }
+        listener.onCommand = { [weak self] text in self?.wakeNote = String(text.prefix(38)); self?.ask(text) }
         listener.onFailure = { [weak self, weak listener] in
             guard let self, let listener, self.wake === listener else { return }
             self.wakeEnabled = false
@@ -398,6 +439,7 @@ final class AppState: ObservableObject {
     }
 
     func startListening() {
+        guard running else { return }
         guard !listening, !voiceReady else { return }
         guard MicStreamer.permission == .authorized else {
             PermissionsModel.open("Privacy_Microphone")

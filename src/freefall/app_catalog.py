@@ -18,11 +18,11 @@ from . import lab_memory as memory
 ROOTS = (Path("/Applications"), Path("/System/Applications"),
          Path("/System/Cryptexes/App/System/Applications"), Path.home() / "Applications")
 _cache = None
-OPEN = re.compile(r"(?:ねえ|じゃあ|今)?(.{1,64}?)(?:の?(?:アプリ|アップ))?(?:を|に)?"
+OPEN = re.compile(r"(?:ねえ|じゃあ|今|ちょっと)?(.{1,64}?)(?:の?(?:アプリ|アップ))?(?:を|に)?"
                   r"(?:開いて|ひらいて|開く|開いたい|起動して|起動|立ち上げて|表示して|出して|前に出して|切り替えて)"
-                  r"(?:ください|下さい|くれる|ほしい|欲しい|よ)?")
+                  r"(?:ください|下さい|くれる|くれない|くれ|ほしい|欲しい|よ|ね|もらえる|もらっていい|てくれる|てください)?")
 TEACH = re.compile(r"(.{1,40}?)(?:って言ったら|と言ったら|といったら|っていうのは|→)(.{1,64}?)(?:だよ|ね)?")
-PREFIX = re.compile(r"^(?:フリーフォール|フリーホール|フリー|クリー|freefall|free)[、,。 ]*", re.I)
+PREFIX = re.compile(r"^(?:フリーフォール|フリーホール|フリー|フリィ|フリ(?=[、,。 ])|クリー|freefall|free)[、,。・ ]*", re.I)
 
 
 def settings():
@@ -98,6 +98,10 @@ def resolve(name, apps):
     target = aliases().get(key)
     hits = [a for a in apps if (a.bundle == target if target else
             any(memory.norm(x) == key for x in a.names))]
+    if len(hits) > 1 and not target:
+        exact = [a for a in hits if memory.norm(a.path.stem) == key]
+        if len(exact) == 1:
+            return exact[0]
     if not hits and not target and re.fullmatch(r"[ァ-ヿー]+", key):
         roman = latin(key)
         hits = [a for a in apps if any(memory.norm(x) == roman for x in a.names)]
@@ -105,7 +109,7 @@ def resolve(name, apps):
 
 
 def opening(text):
-    match = OPEN.fullmatch(memory.norm(text))
+    match = OPEN.fullmatch(memory.norm(text).replace("・",""))
     return match[1] if match else None
 
 
@@ -166,6 +170,9 @@ def suggest(name, apps):
 
 async def route(session, text):
     clean = text.strip(" 。！？!")
+    if PREFIX.match(clean) and not resolve(opening(clean) or "", await asyncio.to_thread(catalog)):
+        clean = PREFIX.sub("", clean)
+
     pair = TEACH.fullmatch(clean)
     name = opening(clean)
     if not (pair or name):
