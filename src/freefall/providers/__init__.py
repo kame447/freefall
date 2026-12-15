@@ -24,6 +24,7 @@ VENDORS: dict[str, str] = {
     "gemini-computer-use": "gemini_computer_use",
     "openrouter": "openrouter",
     "openai-compatible": "openai_compatible",
+    "openai-ssh": "ssh_compatible",
     "ollama": "openai_compatible",
     "lmstudio": "openai_compatible",
     "vllm": "openai_compatible",

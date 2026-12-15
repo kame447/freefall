@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        state.stopWake()
         state.session?.close()
         state.brain.stop()  // only stops a brain this app started
     }

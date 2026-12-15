@@ -174,11 +174,73 @@ final class AppState: ObservableObject {
         session?.setSpeech(speechSettings, key: { KeychainStore.read(account: "OPENAI_API_KEY") })
     }
 
-    @Published var status: ConnectionStatus = .off
+    @Published var status: ConnectionStatus = .off {
+        didSet { if oldValue != status { refreshWake() } }
+    }
+    @Published var wakeEnabled = UserDefaults.standard.bool(forKey: "preferMic") {
+        didSet { defaults.set(wakeEnabled, forKey: "preferMic"); refreshWake() }
+    }
+    @Published var wakeNote = ""
+    private var wake: WakeListener?
+    private var greeting: AVAudioPlayer?
+
+    func stopWake() {
+        wake?.stop()
+        wake = nil
+        greeting?.stop()
+        wakeNote = ""
+    }
+
+    func refreshWake() {
+        guard wakeEnabled, status == .connected, !listening, !live, disclosureAccepted else {
+            stopWake()
+            return
+        }
+        guard wake == nil else { return }
+        guard MicStreamer.permission == .authorized else {
+            wakeNote = "設定 → Privacy でマイクを許可してください。"
+            if MicStreamer.permission == .notDetermined {
+                AVCaptureDevice.requestAccess(for: .audio) { [weak self] ok in
+                    if ok { DispatchQueue.main.async { self?.refreshWake() } }
+                }
+            }
+            return
+        }
+        if let url = Bundle.main.url(forResource: "Hai", withExtension: "aiff") {
+            greeting = try? AVAudioPlayer(contentsOf: url)
+            greeting?.prepareToPlay()
+        }
+        let listener = WakeListener()
+        wake = listener
+        listener.blocked = { [weak self] in
+            guard let self else { return true }
+            return self.current != nil || self.greeting?.isPlaying == true ||
+                self.session?.stopped != false || self.session?.isSpeaking == true ||
+                self.listening || self.live || self.status != .connected
+        }
+        listener.onWake = { [weak self] in
+            self?.overlay.model.say("はい、どうぞ")
+            if self?.greeting?.play() != true { NSSound.beep() }
+        }
+        listener.onAudio = { [weak self, weak listener] data in
+            guard let self, let listener, self.wake === listener, !listener.blocked(),
+                  self.disclosureAccepted, let session = self.session else { return }
+            self.audioSeq &+= 1
+            session.sendAudio(data, seq: self.audioSeq)
+            session.endAudio()
+        }
+        listener.onFailure = { [weak self, weak listener] in
+            guard let self, let listener, self.wake === listener else { return }
+            self.stopWake()
+            self.wakeNote = "待ち受けを開始できません。マイクと音声設定を確認してください。"
+        }
+        do { try listener.start(); wakeNote = "待ち受け中" }
+        catch { listener.onFailure() }
+    }
     @Published var label: BuddyState = .idle
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
-    @Published var listening = false
+    @Published var listening = false { didSet { if !listening { refreshWake() } } }
     @Published var live = false
     @Published var liveDetail: String?
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
@@ -456,7 +518,12 @@ final class AppState: ObservableObject {
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
         s.events.commandDone = { [weak self] c, out in self?.commandDone(c, out) }
         s.events.clock = { [weak self] c in self?.clock(c) }
-        s.events.log = { NSLog("Freefall: %@", $0) }
+        s.events.log = { [weak self] message in
+            NSLog("Freefall: %@", message)
+            if message.hasPrefix("capture failed:") {
+                self?.overlay.model.showError("画面を読み取れません。設定 → Privacy の画面収録と共有対象を確認してください。")
+            }
+        }
         status = .connecting
         session = s
         s.start()
@@ -546,6 +613,7 @@ final class AppState: ObservableObject {
             return
         }
         if listening { stopListening() }
+        stopWake()
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
         mic.onChunk = { [weak self] c in
             guard let self, self.live else { return }
@@ -553,6 +621,7 @@ final class AppState: ObservableObject {
             self.session?.sendAudio(c, seq: self.audioSeq)
         }
         do { try mic.start() } catch {
+            refreshWake()
             overlay.model.showError("Microphone unavailable")
             return
         }
@@ -568,6 +637,7 @@ final class AppState: ObservableObject {
         liveDetail = nil
         mic.stop()
         if notify { session?.stopLive() }
+        refreshWake()
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .idle)
     }
@@ -579,6 +649,7 @@ final class AppState: ObservableObject {
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
+        stopWake()
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
         mic.onChunk = { [weak self] c in
             guard let self else { return }
@@ -590,6 +661,7 @@ final class AppState: ObservableObject {
             listening = true
             overlay.model.set(state: .listening)
         } catch {
+            refreshWake()
             overlay.model.showError("Microphone unavailable")
         }
     }

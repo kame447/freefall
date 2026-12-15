@@ -17,6 +17,9 @@ struct PopoverView: View {
             }
             if state.status == .connected {
                 sending.padding(.horizontal, 14).padding(.bottom, 10)
+                if state.wakeEnabled && !state.wakeNote.isEmpty {
+                    Text(state.wakeNote).font(T.caption).foregroundStyle(P.ink2).padding(.bottom, 6)
+                }
             }
             askField.padding(.horizontal, 14)
             talkHint.padding(.horizontal, 14).padding(.top, 6)

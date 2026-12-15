@@ -11,9 +11,9 @@ struct OnboardingView: View {
     @ObservedObject var state: AppState
     @StateObject var perms = PermissionsModel()
     @StateObject var mic = MicrophonePermission()
-    @State var page: Page = .microphone
-    @State var replied = false
-    @State var keyDraft = KeychainDraft()
+    @ViewState var page: Page = .microphone
+    @ViewState var replied = false
+    @ViewState var keyDraft = KeychainDraft()
     var finish: () -> Void = {}
 
     /// `page` and `replied` set the initial values of the matching @State, so the
