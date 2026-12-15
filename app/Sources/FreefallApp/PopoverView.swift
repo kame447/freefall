@@ -1,3 +1,5 @@
+import AVFoundation
+import AppKit
 import FreefallClient
 import FreefallCore
 import SwiftUI
@@ -14,6 +16,15 @@ struct PopoverView: View {
             header.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
             if let note = state.brainNote, state.status != .connected {
                 brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
+            }
+            Toggle("「フリー」などで待ち受け", isOn: $state.wakeEnabled)
+                .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 14).padding(.bottom, 6)
+            Text(state.wakeEnabled ? state.wakeNote : (MicStreamer.permission == .authorized ? "待ち受け停止中" : "マイクの許可が必要です。設定 → Privacy"))
+                .font(T.caption).foregroundStyle(P.ink2).padding(.bottom, 6)
+            Toggle("画面を読み取る", isOn: $state.screenEnabled)
+                .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 14).padding(.bottom, 6)
+            if state.screenEnabled && !CGPreflightScreenCaptureAccess() {
+                Text("画面収録の許可を確認できません。設定 → Privacy").font(T.caption)
             }
             askField.padding(.horizontal, 14)
             mode.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 12)
@@ -33,11 +44,11 @@ struct PopoverView: View {
     var statusText: (String, Color) {
         switch state.status {
         case .off: return ("Not connected", P.ink3)
-        case .connecting: return ("Connecting", P.hold)
+        case .connecting: return ("接続中", P.hold)
         case .unreachable: return ("Not reachable", P.cutaway)
         case .connected:
             let s = state.label
-            return s == .idle ? ("Ready", P.landed) : (s.word, s.dot)
+            return s == .idle ? ("準備完了", P.landed) : (s.word, s.dot)
         }
     }
 
@@ -53,7 +64,7 @@ struct PopoverView: View {
             Text(note).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             Spacer(minLength: 0)
-            if failed { Button("Retry") { state.connect() }.buttonStyle(LinkButton()) }
+            if failed { Button("再接続") { state.connect() }.buttonStyle(LinkButton()) }
         }
         .accessibilityElement(children: .combine)
     }
@@ -89,13 +100,13 @@ struct PopoverView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
-            TextField("Ask Freefall to do something", text: $state.draft)
+            TextField("操作を入力して Enter", text: $state.draft)
                 .textFieldStyle(.plain)
                 .font(T.body)
                 .foregroundStyle(P.ink)
                 .focused($askFocused)
                 .onSubmit { state.ask(state.draft) }
-            Keycap(text: "⌃Space")
+            Keycap(text: "⌥⇧Space")
         }
         .padding(.leading, 6)
         .padding(.trailing, 8)
@@ -104,30 +115,15 @@ struct PopoverView: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.field).stroke(askFocused ? P.canopy.opacity(0.6) : P.hairline, lineWidth: askFocused ? 1.5 : 0.5))
     }
 
-    /// Live: always-on voice + screen session (README: Live mode).
-    var liveToggle: some View {
-        HStack(spacing: 8) {
-            Circle().fill(state.live ? P.canopy : P.ink3).frame(width: 6, height: 6)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Live").font(T.label).foregroundStyle(P.ink)
-                Text(state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
-                    .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
-            }
-            Spacer()
-            Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
-                .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                .accessibilityLabel("Live mode")
-        }
-    }
-
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
-            liveToggle.padding(.bottom, 3)
-            ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
-            Text(BrainLaunch.provider(named: state.provider).scripted
-                 ? "The Demo model always runs as a dry run: it plans and clicks nothing."
-                 : state.mode.note).font(T.callout).foregroundStyle(P.ink2)
-                .animation(Theme.Motion.snappy, value: state.mode)
+            HStack {
+                Label("private_ssh", systemImage: "desktopcomputer").font(T.label)
+                Spacer()
+                Text("SSH  ·  日本語音声").font(T.caption).foregroundStyle(P.ink2)
+            }.padding(.bottom, 3)
+            Text(AXIsProcessTrusted() ? "Drive  ·  Escを2回で停止" : "Drive  ·  アクセシビリティの許可が必要です")
+                .font(T.callout).foregroundStyle(P.ink2)
         }
     }
 

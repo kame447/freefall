@@ -5,8 +5,8 @@ import SwiftUI
 /// (See, Send, Think, Act, App, Check). 780 x 520.
 struct HistoryView: View {
     @ObservedObject var state: AppState
-    @State var selection: String?
-    @State var query = ""
+    @ViewState var selection: String?
+    @ViewState var query = ""
 
     var filtered: [TaskRecord] {
         Self.filter(state.tasks, matching: query)
@@ -91,10 +91,6 @@ struct HistoryView: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    Button("Replay in Dry-run") {
-                        state.mode = .dryRun
-                        state.ask(t.title)
-                    }.buttonStyle(SecondaryButton())
                     Button("Copy log") {
                         let log = t.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
                         NSPasteboard.general.clearContents()

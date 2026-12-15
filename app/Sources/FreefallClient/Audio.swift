@@ -88,7 +88,7 @@ public enum AudioLevel {
 }
 
 /// Microphone -> 24 kHz mono PCM16 chunks. Starting it opens the mic (and may
-/// prompt for permission); nothing starts it until the user holds the talk key.
+/// prompt for permission); started by manual recording or opt-in wake listening.
 public final class MicStreamer {
     let engine = AVAudioEngine()
     var converter: PCMConverter?
@@ -107,7 +107,7 @@ public final class MicStreamer {
         let fmt = input.outputFormat(forBus: 0)
         converter = PCMConverter(from: fmt)
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
-        try engine.start()
+        do { try engine.start() } catch { input.removeTap(onBus: 0); throw error }
         running = true
     }
 

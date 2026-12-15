@@ -125,6 +125,14 @@ class FakeSTT:
 
 def make_stt(spec: str, config: Config) -> STT:
     vendor, model = split_spec(spec)
+    if spec == "qwen-asr:ja":
+        from .local_qwen import LocalQwen
+
+        return LocalQwen()
+    if spec == "whisper-local:ja":
+        from .local_whisper import LocalWhisper
+
+        return LocalWhisper()
     if vendor == "fake":
         return FakeSTT(model)
     if vendor in {"openai", "groq", "openai-compatible"}:

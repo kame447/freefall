@@ -2,6 +2,10 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
+// Xcode's State macro isn't shipped with the macOS 27.2 command line tools.
+// Use the SwiftUI property wrapper explicitly for CLT-only builds.
+typealias ViewState<Value> = SwiftUI.State<Value>
+
 typealias P = Theme.Palette
 typealias T = Theme.Typography
 

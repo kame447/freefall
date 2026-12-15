@@ -21,7 +21,7 @@ struct SettingsView: View {
     }
 
     @ObservedObject var state: AppState
-    @State var pane: Pane? = .general
+    @ViewState var pane: Pane? = .general
 
     var body: some View {
         NavigationSplitView {
@@ -63,9 +63,7 @@ struct SettingsView: View {
     var general: some View {
         Form {
             Section(header: FormHeader("Behaviour")) {
-                LabeledContent("Input mode") {
-                    ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 250)
-                }
+                LabeledContent("操作モード") { Text("Drive") }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         Text("Speed")
@@ -90,48 +88,22 @@ struct SettingsView: View {
             Stepper(value: $state.countdown, in: 1...10) {
                 HStack { Text("Countdown"); Spacer(); Text("\(state.countdown) s").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
             }
-            Toggle(isOn: $state.driveConsent) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Allow Drive mode")
-                    Text("Drive uses your real mouse and keyboard. Press Esc twice to stop.").font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
+            Text("起動時にDriveで接続します。マウスとキーボードを操作できます。")
             LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
         }
     }
 
     var brainSection: some View {
         Section(header: FormHeader("Brain")) {
-            LabeledContent("Brain") {
-                HStack(spacing: 8) {
-                    statusDot
-                    TextField("", text: $state.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
-                    if case .unreachable = state.status { Button("Retry") { state.connect() } }
-                }
+            LabeledContent("Mac 上の Freefall") {
+                statusDot
+                if case .unreachable = state.status { Button("再接続") { state.connect() } }
             }
-            if let note = state.brainNote {
-                Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
-            }
-            Toggle(isOn: $state.autoStartBrain) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Start the brain automatically")
-                    Text("When nothing answers at a local brain URL, Freefall starts one with your model and keys.")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            LabeledContent("Provider and model") {
-                HStack {
-                    Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = BrainLaunch.provider(named: name).defaultModel
-                        state.brainSettingsChanged()
-                    })) {
-                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
-                }
-            }
+            if let note = state.brainNote { Text(note).font(T.callout).foregroundStyle(P.ink2) }
+            LabeledContent("操作の計画") { Text("private_ssh  ·  configured").font(T.mono) }
+            LabeledContent("文字・音声認識") { Text("この Mac  ·  Vision / Qwen3-ASR") }
+            Text("操作の指示と画面の文字・位置を SSH で設定した推論先 に渡します。画像と音声は Mac 内で処理します。クラウド API には接続しません。")
+                .font(T.callout).foregroundStyle(P.ink2)
         }
     }
 
@@ -139,7 +111,7 @@ struct SettingsView: View {
         let (text, color): (String, Color) = {
             switch state.status {
             case .connected: return ("Connected", P.landed)
-            case .connecting: return ("Connecting", P.hold)
+            case .connecting: return ("接続中", P.hold)
             case .unreachable: return ("Not reachable", P.cutaway)
             case .off: return ("Not connected", P.ink3)
             }
@@ -150,38 +122,8 @@ struct SettingsView: View {
         }
     }
 
-    @State var keyDraft = KeychainDraft()
-    @State var keyAccount = "OPENAI_API_KEY"
-
     var models: some View {
-        Form {
-            brainSection
-            Section(header: FormHeader("API keys")) {
-                Picker("Key", selection: $keyAccount) {
-                    ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
-                }
-                .onChange(of: keyAccount) { _, _ in
-                    keyDraft = KeychainDraft()
-                }
-                if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
-                    LabeledContent("Saved in Keychain") {
-                        Button("Replace") { keyDraft.beginReplacement() }
-                    }
-                } else {
-                    HStack {
-                        SecureField("Paste the key", text: $keyDraft.value)
-                        Button("Save") {
-                            if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
-                                state.brainSettingsChanged()
-                            }
-                        }.disabled(!keyDraft.canSave)
-                    }
-                }
-                if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
-        }
+        Form { brainSection }
     }
 
     var safety: some View { Form { safetySection } }
@@ -189,11 +131,14 @@ struct SettingsView: View {
     var privacy: some View {
         Form {
             Section(header: FormHeader("What the model sees")) {
+                Toggle("画面の読み取り（今回の起動中）", isOn: $state.screenEnabled)
+                Text("画面収録の許可が必要です。アプリ起動と呼びかけはオフでも使えます。").font(T.callout)
                 Toggle("Let the model see Freefall", isOn: $state.letModelSeeFreefall)
-                Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
+                Text("画面内の文字も設定した推論先 に渡るため、機密情報を含むウィンドウは事前に閉じてください。").font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Permissions")) {
                 permissionRow("Screen Recording", CGPreflightScreenCaptureAccess(), "Privacy_ScreenCapture")
+                permissionRow("Input Monitoring", CGPreflightListenEventAccess(), "Privacy_ListenEvent")
                 permissionRow("Accessibility", AXIsProcessTrusted(), "Privacy_Accessibility")
                 permissionRow("Microphone", MicStreamer.permission == .authorized, "Privacy_Microphone")
             }
@@ -212,7 +157,7 @@ struct SettingsView: View {
     var shortcuts: some View {
         Form {
             Section(header: FormHeader("Keys")) {
-                LabeledContent("Push to talk") { Keycap(text: "⌃Space") }
+                LabeledContent("Push to talk") { Keycap(text: "⌥⇧Space") }
                 LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
                 LabeledContent("Confirm / cancel") { HStack { Keycap(text: "Return"); Keycap(text: "Esc") } }
             }
@@ -222,9 +167,15 @@ struct SettingsView: View {
     var voice: some View {
         Form {
             Section(header: FormHeader("Voice")) {
+                Toggle("「フリー」「フリーホール」でも待ち受け", isOn: $state.wakeEnabled)
+                Text("Mac内で常時マイクを使用。「フリー」「フリーホール」「フリーフォール」のいずれかを単独で呼び、『はい』の後、約8秒以内に話し始めてください。次の一言が指示になります。周囲の声でも反応します。手動録音後は待ち受けに戻ります。").font(T.callout)
+                Button("記憶フォルダを開く") {
+                    NSWorkspace.shared.open(BrainProcess.installURL.deletingLastPathComponent().appendingPathComponent("Memory"))
+                }
+                Toggle("返答を Mac の日本語音声で読み上げる", isOn: $state.speakReplies)
                 LabeledContent("Microphone") { Text("System default").foregroundStyle(P.ink2) }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone opens only while you hold the talk keys.").font(T.callout).foregroundStyle(P.ink2)
+                Text("⌥⇧Space の長押しかマイクボタンで録音し、Mac 上の Qwen3-ASR で日本語を文字にします。").font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }

@@ -29,7 +29,7 @@ IMPERATIVE = re.compile(
 def risk_level(text: str, levels: int = 5) -> float:
     """0 .. levels-1."""
     top = levels - 1
-    if RISKY.search(text):
+    if RISKY.search(text) or re.search(r"送信|送付|送金|削除|消去|購入|支払|決済|注文|公開|投稿|提出|振込|退会|解約|初期化|確定|ゴミ箱|アンインストール", text):
         return float(top)
     if MILD.search(text):
         return float(max(1, top // 2))

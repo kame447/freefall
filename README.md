@@ -1,3 +1,5 @@
+[Mac版のセットアップとアプリ起動 / Local assistant](LOCAL_ASSISTANT.md)
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/freefall-logo-dark.png">

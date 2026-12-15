@@ -32,6 +32,8 @@ public enum BrainLaunch {
                  defaultModel: "claude-haiku-5-5", keyHint: "console.anthropic.com/settings/keys"),
         Provider(name: "Gemini", vendor: "gemini", keyAccount: "GEMINI_API_KEY",
                  defaultModel: "gemini-3.1-flash-lite", keyHint: "aistudio.google.com/apikey"),
+        Provider(name: "private_ssh", vendor: "private_ssh", keyAccount: nil,
+                 defaultModel: "configured", keyHint: "Mac で文字認識・音声認識、推論サーバー で操作を計画します。"),
         Provider(name: "Local", vendor: "ollama", keyAccount: nil,
                  defaultModel: "qwen2.5vl:7b", keyHint: "Runs on this Mac with Ollama, no key needed"),
         Provider(name: "Demo", vendor: "fake", keyAccount: nil,
@@ -47,6 +49,7 @@ public enum BrainLaunch {
     /// falls back to an offline checker without one). Other saved keys stay
     /// in the Keychain.
     public static func brainKeyAccounts(provider name: String, liveProvider: String) -> [String] {
+        if name == "private_ssh" { return [] }
         let liveVendor = liveProvider.split(separator: ":").first.map { $0.lowercased() } ?? ""
         let liveKey = ["gemini-live": "GEMINI_API_KEY", "gemini": "GEMINI_API_KEY",
                        "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY",

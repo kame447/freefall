@@ -189,6 +189,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func configuration(for area: DisplayGeometry) -> SCStreamConfiguration {
         let cfg = SCStreamConfiguration()
+        cfg.capturesAudio = false
         let (w, h) = Mapping.frameSize(widthPt: area.widthPt, heightPt: area.heightPt, scale: area.scale, maxEdge: options.maxEdge)
         cfg.width = w
         cfg.height = h

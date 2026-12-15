@@ -13,3 +13,11 @@ build/
 dist/
 .pytest_cache/
 *.sqlite
+
+# Device-only configuration, memory and recordings
+/Private/
+/Memory/
+/brain.json
+/history.json
+/Apps.md
+*.bundle

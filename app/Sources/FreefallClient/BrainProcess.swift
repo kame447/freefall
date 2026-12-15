@@ -110,7 +110,12 @@ public final class BrainProcess {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: cmd.executable)
         p.arguments = cmd.arguments
-        p.environment = BrainLaunch.childEnvironment(base: baseEnvironment, keys: keys)
+        if providerSpec.hasPrefix("private_ssh:") {
+            let allowed = ["HOME", "USER", "LOGNAME", "TMPDIR", "PATH", "LANG", "LC_ALL", "SSH_AUTH_SOCK"]
+            p.environment = BrainLaunch.childEnvironment(base: baseEnvironment.filter { allowed.contains($0.key) }, keys: [:])
+        } else {
+            p.environment = BrainLaunch.childEnvironment(base: baseEnvironment, keys: keys)
+        }
         let log = logURL
         // Owner-only log (0600): it never holds keys, but it holds what the brain said.
         FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])

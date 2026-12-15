@@ -2,16 +2,15 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// One page per permission, then pick a model, a dry run, and "Say hi".
+/// One page per permission, then pick a model, a dry run, and "音声入力を試す".
 /// 540 x 470, hidden title bar.
 struct OnboardingView: View {
     enum Page: Int, CaseIterable { case microphone, screen, accessibility, model, tryIt, sayHi }
 
     @ObservedObject var state: AppState
     @StateObject var perms = PermissionsModel()
-    @State var page: Page = .microphone
-    @State var replied = false
-    @State var keyDraft = KeychainDraft()
+    @ViewState var page: Page = .microphone
+    @ViewState var replied = false
     var finish: () -> Void = {}
 
     /// `page` and `replied` set the initial values of the matching @State, so the
@@ -85,22 +84,22 @@ struct OnboardingView: View {
     var copy: Copy {
         switch page {
         case .microphone:
-            return Copy(title: "Let Freefall hear you", body: "Freefall listens only while you hold the talk keys. Audio goes to the model you pick and nowhere else.",
-                        pane: "Privacy_Microphone", waiting: "Waiting for Microphone")
+            return Copy(title: "声で指示する", body: "⌥⇧Space の長押しかマイクボタンで録音します。音声は Mac 上で文字に変換します。文字入力だけでも使えます。",
+                        pane: "Privacy_Microphone", waiting: "マイクの許可待ち")
         case .screen:
-            return Copy(title: "Let Freefall see your screen", body: "Freefall looks at your screen only while a task runs, so it knows where to click. Frames go to the model you pick and nowhere else.",
-                        pane: "Privacy_ScreenCapture", waiting: "Waiting for Screen Recording")
+            return Copy(title: "画面の文字を読み取る", body: "画面は Mac で読み取ります。指示を出すと、画面の文字と位置も設定した推論先 に送られます。機密情報は先に閉じてください。",
+                        pane: "Privacy_ScreenCapture", waiting: "画面収録の許可待ち")
         case .accessibility:
-            return Copy(title: "Let Freefall use your apps", body: "Accessibility lets Freefall press buttons and type for you, and stop the moment you touch the mouse or keyboard.",
-                        pane: "Privacy_Accessibility", waiting: "Waiting for Accessibility")
+            return Copy(title: "操作を許可する", body: "実際のクリックや入力に使います。最初は操作を実行しない Dry Run です。Esc を 2 回押すと停止します。",
+                        pane: "Privacy_Accessibility", waiting: "アクセシビリティの許可待ち")
         case .model:
-            return Copy(title: "Pick a model", body: "Any provider works. Your key goes to the login Keychain and is handed only to the brain Freefall starts on this Mac.",
+            return Copy(title: "推論サーバー に接続", body: "SSH で private_ssh に接続します。API キーは不要です。初回はモデルの起動に数十秒かかる場合があります。",
                         pane: "", waiting: "")
         case .tryIt:
-            return Copy(title: "Try a dry run", body: "Freefall looks at your screen and plans its steps. Dry run: it draws where it would act and clicks nothing.",
+            return Copy(title: "操作のプレビュー", body: "画面にあるボタンの説明をモデルに頼みます。実際のクリックは行いません。",
                         pane: "", waiting: "")
         case .sayHi:
-            return Copy(title: "Say hi", body: "Hold the two keys and say hello. Let go when you are done.", pane: "", waiting: "")
+            return Copy(title: "音声入力を試す", body: "開始後は毎回マイク待ち受け・画面読み取り・Driveが有効になり、実際に操作します。Escを2回で停止。", pane: "", waiting: "")
         }
     }
 
@@ -115,23 +114,26 @@ struct OnboardingView: View {
             tryIt
         } else if page == .sayHi {
             HStack(spacing: 8) {
-                keycap("control", "⌃", lit: state.listening)
+                keycap("option", "⌥", lit: state.listening)
+                Text("+").font(T.body).foregroundStyle(P.ink3)
+                keycap("shift", "⇧", lit: state.listening)
                 Text("+").font(T.body).foregroundStyle(P.ink3)
                 keycap(nil, "space", lit: state.listening, wide: true)
             }
             .padding(.bottom, 16)
             HStack(spacing: 10) {
-                Button(replied ? "Start using Freefall" : "Start using Freefall") {
+                Button("Driveで使い始める") {
+                    state.driveConsent = true
                     state.onboarded = true
                     finish()
                 }
                 .buttonStyle(PrimaryButton())
-                Button("Skip for now") { state.onboarded = true; finish() }.buttonStyle(LinkButton())
+
             }
         } else {
             HStack(spacing: 10) {
-                Button("Open System Settings") { PermissionsModel.open(c.pane) }.buttonStyle(PrimaryButton())
-                Button("Not now") { next() }.buttonStyle(SecondaryButton())
+                Button("システム設定を開く") { PermissionsModel.open(c.pane) }.buttonStyle(PrimaryButton())
+                Button("あとで") { next() }.buttonStyle(SecondaryButton())
             }
             .padding(.bottom, 14)
             HStack(spacing: 6) {
@@ -146,64 +148,13 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Pick a model
-
-    var chosen: BrainLaunch.Provider { BrainLaunch.provider(named: state.provider) }
-    var hasKey: Bool { chosen.keyAccount.map { KeychainStore.has(account: $0) } ?? true }
+    // MARK: - 推論サーバー に接続
 
     @ViewBuilder var modelPicker: some View {
-        HStack(spacing: 8) {
-            Picker("", selection: Binding(get: { chosen.name }, set: { name in
-                state.provider = name
-                state.model = BrainLaunch.provider(named: name).defaultModel
-                keyDraft = KeychainDraft()
-            })) {
-                ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-            }
-            .labelsHidden().frame(width: 130)
-            .accessibilityLabel("Provider")
-            TextField("Model", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Model")
-        }
-        .padding(.bottom, 8)
-        if let account = chosen.keyAccount {
-            HStack(spacing: 8) {
-                if hasKey && !keyDraft.replacing {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(P.landed).font(.system(size: 12))
-                    Text("\(account) saved in Keychain").font(T.callout).foregroundStyle(P.ink2)
-                    Spacer()
-                    Button("Replace") { keyDraft.beginReplacement() }.buttonStyle(LinkButton())
-                } else {
-                    SecureField("Paste your \(chosen.name) key", text: $keyDraft.value).textFieldStyle(.roundedBorder)
-                        .onSubmit(saveKey)
-                    Button("Save", action: saveKey).buttonStyle(SecondaryButton()).disabled(!keyDraft.canSave)
-                }
-            }
-            .padding(.bottom, 6)
-        }
-        if keyDraft.saveFailed {
-            Text("Could not save to Keychain. Try again.").font(T.caption).foregroundStyle(P.cutaway)
-        }
-        Text(chosen.keyHint).font(T.caption).foregroundStyle(P.ink3).padding(.bottom, 12)
-        HStack(spacing: 10) {
-            Button("Continue") { next() }.buttonStyle(PrimaryButton())
-            if !hasKey {
-                Button("Use the Demo model") {
-                    state.provider = "Demo"
-                    state.model = "demo"
-                }.buttonStyle(LinkButton())
-            }
-        }
+        Text("Mac  ·  Vision / Qwen3-ASR     →     private_ssh  ·  configured")
+            .font(T.callout).foregroundStyle(P.ink2).padding(.bottom, 16)
+        Button("続ける") { next() }.buttonStyle(PrimaryButton())
     }
-
-    func saveKey() {
-        guard let account = chosen.keyAccount else { return }
-        if keyDraft.save(using: { KeychainStore.save($0, account: account) }) {
-            state.brainSettingsChanged()
-        }
-    }
-
-    // MARK: - Dry run
 
     @ViewBuilder var tryIt: some View {
         HStack(spacing: 6) {
@@ -213,11 +164,11 @@ struct OnboardingView: View {
                 Text("Model: \(state.providerSpec)").font(T.callout).foregroundStyle(P.ink2).lineLimit(1)
             case .running:
                 ProgressView().controlSize(.mini)
-                Text(state.brainNote ?? (state.status == .connected ? "Planning on your screen" : "Connecting"))
+                Text(state.brainNote ?? (state.status == .connected ? "画面を確認しています" : "接続中"))
                     .font(T.callout).foregroundStyle(P.ink2).lineLimit(1)
             case .done(let n, let said):
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(P.landed).font(.system(size: 12))
-                Text((said.isEmpty ? "" : "\u{201C}\(said)\u{201D}\n") + "Planned \(n) step\(n == 1 ? "" : "s"). Nothing was clicked or typed.")
+                Text((said.isEmpty ? "" : "\u{201C}\(said)\u{201D}\n") + "\(n) ステップを計画しました。クリックや入力はしていません。")
                     .font(T.callout).foregroundStyle(P.ink2).lineLimit(3)
             case .failed(let why):
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(P.cutaway).font(.system(size: 12))
@@ -228,12 +179,12 @@ struct OnboardingView: View {
         .padding(.bottom, 12)
         HStack(spacing: 10) {
             if case .done = state.demo {
-                Button("Continue") { next() }.buttonStyle(PrimaryButton())
-                Button("Run again") { state.runDemo() }.buttonStyle(SecondaryButton())
+                Button("続ける") { next() }.buttonStyle(PrimaryButton())
+                Button("再試行") { state.runDemo() }.buttonStyle(SecondaryButton())
             } else {
-                Button("Run a dry run") { state.runDemo() }.buttonStyle(PrimaryButton())
+                Button("操作をプレビュー") { state.runDemo() }.buttonStyle(PrimaryButton())
                     .disabled(state.demo == .running)
-                Button("Skip") { next() }.buttonStyle(SecondaryButton())
+                Button("スキップ") { next() }.buttonStyle(SecondaryButton())
             }
         }
     }
@@ -252,12 +203,11 @@ struct OnboardingView: View {
     // MARK: - Art
 
     struct Chip { let name: String; let x: CGFloat; let y: CGFloat }
-    static let chips = [Chip(name: "OpenRouter", x: -150, y: -24), Chip(name: "OpenAI", x: -55, y: 14),
-                        Chip(name: "Anthropic", x: 55, y: -24), Chip(name: "Gemini", x: 150, y: 14),
-                        Chip(name: "Local", x: 0, y: -56)]
+    static let chips = [Chip(name: "Vision", x: -102, y: -24), Chip(name: "Qwen3-ASR", x: 102, y: -24),
+                        Chip(name: "private_ssh", x: 0, y: -24)]
 
     func providerChip(_ name: String, x: CGFloat, y: CGFloat) -> some View {
-        let on = name == chosen.name
+        let on = name == state.provider
         return Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.black.opacity(0.75))
             .padding(.horizontal, 12).frame(height: 28)
             .background(Capsule().fill(Color.white.opacity(on ? 1 : 0.7)))

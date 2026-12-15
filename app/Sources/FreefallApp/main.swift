@@ -66,13 +66,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.statusItem?.button?.setAccessibilityLabel(s == .idle ? "Freefall" : "Freefall, \(s.word)")
         }
 
-        hotkey = Hotkey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey),
+        hotkey = Hotkey(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | shiftKey),
                         down: { [weak self] in self?.state.startListening() },
                         up: { [weak self] in self?.state.stopListening() })
-        if !state.onboarded { show("onboarding") } else { state.connect() }
+        if !state.onboarded || !state.driveConsent { show("onboarding") } else { state.startReady() }
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        state.wakeEnabled = false
         state.session?.close()
         state.brain.stop()  // only stops a brain this app started
     }
@@ -91,7 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         let w = AppWindows.make(name, state: state) { [weak self] in
             self?.windows[name]?.close()
-            self?.state.connect()
+            self?.state.session?.close()
+            self?.state.session = nil
+            self?.state.startReady()
         }
         w.isReleasedWhenClosed = false
         w.center()

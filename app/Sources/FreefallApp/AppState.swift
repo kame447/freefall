@@ -35,24 +35,17 @@ struct TaskRecord: Identifiable, Codable, Equatable {
 enum ConnectionStatus: Equatable { case off, connecting, connected, unreachable(String) }
 
 /// App-wide state. Settings persist in UserDefaults, history in Application
-/// Support, API keys in the Keychain (never in files).
+/// Support. The lab build does not use cloud API keys.
 final class AppState: ObservableObject {
     static let shared = AppState()
 
-    @Published var mode: InputMode {
-        didSet {
-            defaults.set(mode.rawValue, forKey: "mode")
-            if mode != oldValue, let active = session {
-                active.close()
-                session = nil
-                status = .off
-            }
-        }
-    }
+    @Published var mode: InputMode
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
     @Published var provider: String { didSet { defaults.set(provider, forKey: "provider") } }
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
-    @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
+    @Published var driveConsent: Bool {
+        didSet { defaults.set(driveConsent, forKey: "driveConsent") }
+    }
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky") } }
     @Published var countdown: Int { didSet { defaults.set(countdown, forKey: "countdown") } }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
@@ -68,9 +61,13 @@ final class AppState: ObservableObject {
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
     @Published var listening = false
-    @Published var live = false
-    @Published var liveDetail: String?
-    @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
+    @Published var speakReplies = UserDefaults.standard.bool(forKey: "speakReplies") {
+        didSet {
+            defaults.set(speakReplies, forKey: "speakReplies")
+            if !speakReplies { speech.stopSpeaking(at: .immediate) }
+        }
+    }
+    private let speech = AVSpeechSynthesizer()
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
     /// The first-run dry run: nil = not run, else what happened.
@@ -90,10 +87,10 @@ final class AppState: ObservableObject {
 
     init() {
         let d = UserDefaults.standard
-        mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
-        brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
-        provider = d.string(forKey: "provider") ?? "OpenAI"
-        model = d.string(forKey: "model") ?? "gpt-6-luna"
+        mode = .drive
+        brainURL = Freefall.defaultBrainURL
+        provider = "private_ssh"
+        model = BrainLaunch.provider(named: "private_ssh").defaultModel
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         countdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -102,37 +99,16 @@ final class AppState: ObservableObject {
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
         onboarded = d.bool(forKey: "onboarded")
-        liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
-        autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
+        autoStartBrain = true
         tasks = HistoryStore.load()
     }
 
     var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
 
-    /// What the session gets: Demo forces dry run whatever the mode switch says.
+    /// The onboarding preview always uses dry run.
     var effectiveMode: InputMode {
-        BrainLaunch.effectiveMode(requested: forcedMode ?? mode, provider: provider, driveConsent: driveConsent)
-    }
-
-    /// Keychain accounts handed to the brain we start, as environment variables
-    /// of that process only: the selected provider's, the Live model's, and
-    /// OpenAI's (speech-to-text, safety checker). Read only for our own brain.
-    var keyAccountsForBrain: [String] {
-        BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider))
-    }
-
-    /// What to say when the app uses a brain it did not start.
-    var externalBrainNote: String {
-        let account = BrainLaunch.provider(named: provider).keyAccount
-        return BrainLaunch.externalBrainNote(brainURL: brainURL, provider: provider,
-                                             keySaved: account.map { KeychainStore.has(account: $0) } ?? false)
-    }
-
-    /// Plain-words check before a real run: does the picked provider have a key?
-    var missingKey: String? {
-        let p = BrainLaunch.provider(named: provider)
-        guard let account = p.keyAccount, !KeychainStore.has(account: account) else { return nil }
-        return "\(p.name) needs a key. Paste it in Settings > Models."
+        guard onboarded && driveConsent else { return .dryRun }
+        return forcedMode ?? mode
     }
 
     var current: TaskRecord? { tasks.first { $0.state == "active" } }
@@ -156,14 +132,16 @@ final class AppState: ObservableObject {
             return
         }
         status = .connecting
-        guard autoStartBrain, BrainLaunch.localEndpoint(url.absoluteString) != nil else {
-            brainNote = brain.running ? nil : externalBrainNote  // keys are never pushed to a brain we did not start
-            openSession(at: url)
+        guard autoStartBrain, url.absoluteString == Freefall.defaultBrainURL,
+              providerSpec == "private_ssh:configured" else {
+            let why = "このビルドでは private_ssh 専用の接続を使用します。"
+            brainNote = why
+            status = .unreachable(why)
+            failPending(why)
             return
         }
-        brainNote = brain.running ? nil : "Starting the brain"
-        let accounts = keyAccountsForBrain
-        brain.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, keys: { KeychainStore.keys(for: accounts) }) { [weak self] outcome in
+        brainNote = brain.running ? nil : "Mac で Freefall を起動しています"
+        brain.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, keys: { [:] }) { [weak self] outcome in
             // A newer connect() owns the session now; this completion is stale.
             guard let self, self.connectionAttempt == attempt else { return }
             switch outcome {
@@ -171,8 +149,10 @@ final class AppState: ObservableObject {
                 self.brainNote = nil
                 self.openSession(at: url)
             case .alreadyRunning:
-                self.brainNote = self.brain.running ? nil : self.externalBrainNote
-                self.openSession(at: url)
+                let why = "別のプロセスが Freefall のポートを使用しています。接続を中止しました。"
+                self.brainNote = why
+                self.status = .unreachable(why)
+                self.failPending(why)
             case .failed(let why):
                 self.brainNote = why
                 self.status = .unreachable(why)
@@ -181,19 +161,8 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// A key or the model changed: restart the brain we started so it picks them up.
-    func brainSettingsChanged() {
-        guard brain.running else {
-            if session != nil { connect() }  // re-apply the effective mode (Demo = dry run)
-            return
-        }
-        DispatchQueue.global().async { [self] in
-            brain.stop()
-            DispatchQueue.main.async { self.connect() }
-        }
-    }
-
     func failPending(_ why: String) {
+        cancelVoice()
         pendingText.removeAll()
         if demo == .running {
             demo = .failed(why)
@@ -207,31 +176,43 @@ final class AppState: ObservableObject {
         cfg.brainURL = url
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
+        cfg.captureEnabled = screenEnabled && CGPreflightScreenCaptureAccess()
         cfg.capture.includeOwnWindows = letModelSeeFreefall
         overlay.setVisibleToCapture(letModelSeeFreefall)
-        cfg.speakLive = true
+        cfg.speakLive = false
         let s = ClientSession(config: cfg, overlay: overlay)
-        s.events.connected = { [weak self, weak s] _ in
+        s.events.connected = { [weak self, weak s] info in
             guard let self, let s, self.session === s else { return }
+            guard info.provider == self.providerSpec, info.decider == "local" else {
+                s.close()
+                let why = "接続先が private_ssh の設定と一致しません。"
+                self.status = .unreachable(why)
+                self.brainNote = why
+                self.failPending(why)
+                return
+            }
             self.status = .connected
             let queued = self.pendingText
             self.pendingText.removeAll()
             queued.forEach { self.session?.sendText($0) }
-            if self.live { s.startLive(provider: LiveProviders.forApp(self.liveProvider)) }  // a reconnect keeps Live on
+            self.flushVoice()
         }
         s.events.disconnected = { [weak self, weak s] why in
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
             guard let self, let s, self.session === s else { return }
             self.status = .unreachable(why)
+            self.brainNote = why
             self.failPending(why)
-            if self.live { self.endLive(notify: false) }
         }
-        s.events.liveState = { [weak self, weak s] l in
-            guard let self, let s, self.session === s else { return }
-            self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
-            if !l.on && self.live { self.endLive(notify: false) }
+        s.events.say = { [weak self] text in
+            guard let self else { return }
+            self.demoSaid = text
+            if self.speakReplies, !self.listening, let voice = AVSpeechSynthesisVoice(language: "ja-JP") {
+                let message = AVSpeechUtterance(string: String(text.prefix(300)))
+                message.voice = voice
+                self.speech.speak(message)
+            }
         }
-        s.events.say = { [weak self] text in self?.demoSaid = text }
         s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
         s.events.commandDone = { [weak self] c, out in self?.commandDone(c, out) }
@@ -260,18 +241,14 @@ final class AppState: ObservableObject {
     var demoSaid = ""
     var demoTaskID: String?
 
-    /// A safe first run: a dry-run session (nothing is posted to any app) with
-    /// the picked model, or the scripted Demo model when no key is set.
+    /// First-run preview. No clicks or keyboard events.
     func runDemo() {
-        if let missing = missingKey {
-            demo = .failed(missing + " Or go back and pick the Demo model.")
-            return
-        }
+        if CGPreflightScreenCaptureAccess() { screenEnabled = true }
         demo = .running
         demoSaid = ""
         demoTaskID = nil
         forcedMode = .dryRun
-        pendingText = ["Find the most obvious button on screen and say what it does. Dry run: do not change anything."]
+        pendingText = ["画面の文字からボタンを一つ選び、何をするものかを日本語で say で説明して done で終了してください。操作はしないでください。"]
         connect()
     }
 
@@ -287,71 +264,188 @@ final class AppState: ObservableObject {
         connect()
     }
 
+    private func cancelVoice() {
+        speech.stopSpeaking(at: .immediate)
+        if listening { listening = false; mic.stop() }
+        discardVoice()
+    }
+
+    @Published var screenEnabled = false {
+        didSet {
+            if screenEnabled != oldValue && session != nil { connect() }
+        }
+    }
+    @Published var wakeNote = "待ち受け中"
+    private var permissionTimer: Timer?
+    private var resumeWake = false
+    private var micRequestPending = false
+
+    func startReady() {
+        guard onboarded, driveConsent else { return }
+        defaults.set("drive", forKey: "mode")
+        screenEnabled = true
+        if !wakeEnabled { wakeEnabled = true }
+        if session == nil || forcedMode != nil || status != .connected {
+            forcedMode = nil
+            connect()
+        }
+        permissionTimer?.invalidate()
+        var screen = CGPreflightScreenCaptureAccess()
+        var input = CGPreflightListenEventAccess()
+        var microphone = MicStreamer.permission
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let nextMic = MicStreamer.permission
+            if microphone != nextMic && nextMic == .authorized && !self.listening {
+                self.wakeEnabled = true
+            }
+            microphone = nextMic
+            let nextScreen = CGPreflightScreenCaptureAccess()
+            let nextInput = CGPreflightListenEventAccess()
+            if (nextScreen != screen && self.screenEnabled) || (nextInput && !input) {
+                self.connect()
+            }
+            screen = nextScreen
+            input = nextInput
+        }
+    }
+
+    private var greeting: AVAudioPlayer?
+    private var wake: WakeListener?
+    @Published var wakeEnabled = false {
+        didSet {
+            guard wakeEnabled != oldValue else { return }
+            if wakeEnabled { beginWake() }
+            else { wake?.stop(); wake = nil }
+        }
+    }
+
+    private func beginWake() {
+        guard MicStreamer.permission == .authorized else {
+            wakeEnabled = false
+            wakeNote = "マイクの許可が必要です。設定 → Privacy"
+            if MicStreamer.permission == .notDetermined && !micRequestPending {
+                micRequestPending = true
+                AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+                    DispatchQueue.main.async {
+                        self?.micRequestPending = false
+                        if granted { self?.wakeEnabled = true }
+                    }
+                }
+            }
+            return
+        }
+        if greeting == nil, let url = Bundle.main.url(forResource: "Hai", withExtension: "aiff") {
+            greeting = try? AVAudioPlayer(contentsOf: url)
+            greeting?.prepareToPlay()
+        }
+        let listener = WakeListener()
+        wake = listener
+        wakeNote = "待ち受け中"
+        listener.onStatus = { [weak self] in self?.wakeNote = $0 }
+        listener.driveAllowed = { [weak self] in self?.effectiveMode == .drive && self?.driveConsent == true }
+        listener.blocked = { [weak self] in
+            guard let self else { return true }
+            return self.listening || self.greeting?.isPlaying == true || self.speech.isSpeaking || self.current != nil
+        }
+        listener.onWake = { [weak self] in
+            guard let self else { return }
+            self.overlay.model.say("はい、どうぞ")
+            if let greeting = self.greeting {
+                greeting.currentTime = 0
+                if greeting.play() { return }
+            }
+            let answer = AVSpeechUtterance(string: "はい")
+            answer.voice = AVSpeechSynthesisVoice(language: "ja-JP")
+            self.speech.speak(answer)
+        }
+        listener.onCommand = { [weak self] text in self?.ask(text) }
+        listener.onFailure = { [weak self, weak listener] in
+            guard let self, let listener, self.wake === listener else { return }
+            self.wakeEnabled = false
+            self.overlay.model.showError("音声待ち受けを開始できません")
+        }
+        do { try listener.start() } catch { listener.onFailure() }
+    }
+
     func stop() {
+        resumeWake = false
+        wakeEnabled = false
+        cancelVoice()
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         session?.userStop()
     }
 
-    // MARK: - Live
+    // MARK: - Local push to talk
 
-    /// Live on: the mic streams continuously to the live model, which watches
-    /// the screen and acts through the same safety gate and modes.
-    func setLive(_ on: Bool) {
-        if on == live { return }
-        if !on { endLive(notify: true); return }
-        if listening { stopListening() }
-        mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self, self.live else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
-        }
-        do { try mic.start() } catch {
-            overlay.model.showError("Microphone unavailable")
+    private var pendingVoice = Data()
+    private var tooLong = false
+    private var voiceReady = false
+
+    private func discardVoice() {
+        pendingVoice.removeAll()
+        tooLong = false
+        voiceReady = false
+    }
+
+    private func flushVoice() {
+        guard let session, status == .connected, voiceReady else { return }
+        session.resumeInput()
+        audioSeq &+= 1
+        session.sendAudio(pendingVoice, seq: audioSeq)
+        session.endAudio()
+        discardVoice()
+    }
+
+    func startListening() {
+        guard !listening, !voiceReady else { return }
+        guard MicStreamer.permission == .authorized else {
+            PermissionsModel.open("Privacy_Microphone")
             return
         }
-        live = true
-        liveDetail = "Starting"
-        if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
-        overlay.model.set(state: .listening)
-    }
-
-    func endLive(notify: Bool) {
-        guard live else { return }
-        live = false
-        liveDetail = nil
-        mic.stop()
-        if notify { session?.stopLive() }
-        overlay.model.setMicLevel(0)
-        overlay.model.set(state: .idle)
-    }
-
-    /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
-    func startListening() {
-        guard !listening, !live else { return }
-        if session == nil || status != .connected { connect() }
-        session?.resumeInput()
+        resumeWake = wakeEnabled
+        wakeEnabled = false
+        speech.stopSpeaking(at: .immediate)
+        if status != .connected && status != .connecting { connect() }
+        discardVoice()
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
+        mic.onChunk = { [weak self] chunk in
+            DispatchQueue.main.async {
+                guard let self, self.listening else { return }
+                if self.pendingVoice.count + chunk.count <= 24000 * 2 * 120 {
+                    self.pendingVoice.append(chunk)
+                } else { self.tooLong = true }
+            }
         }
         do {
             try mic.start()
             listening = true
             overlay.model.set(state: .listening)
         } catch {
-            overlay.model.showError("Microphone unavailable")
+            if resumeWake { wakeEnabled = true; resumeWake = false }
+            overlay.model.showError("マイクが使えません")
         }
     }
 
     func stopListening() {
-        guard listening, !live else { return }
+        guard listening else { return }
         mic.stop()
-        listening = false
-        session?.endAudio()
-        overlay.model.set(state: .thinking)
+        // The final partial chunk was enqueued by stop(). Keep the utterance
+        // on this Mac until the WebSocket handshake has finished.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.listening else { return }
+            self.listening = false
+            if self.resumeWake { self.resumeWake = false; self.wakeEnabled = true }
+            guard !self.tooLong, !self.pendingVoice.isEmpty,
+                  self.status == .connecting || self.status == .connected else {
+                self.discardVoice()
+                self.overlay.model.showError("接続を確認し、2 分以内で話してください")
+                return
+            }
+            self.voiceReady = true
+            self.overlay.model.set(state: .thinking)
+            self.flushVoice()
+        }
     }
 
     // MARK: - Task bookkeeping
@@ -462,6 +556,8 @@ final class PermissionsModel: ObservableObject {
             }
         case "Privacy_ScreenCapture":
             if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+        case "Privacy_ListenEvent":
+            if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
         case "Privacy_Accessibility":
             if !AXIsProcessTrusted() {
                 _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)

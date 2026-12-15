@@ -43,6 +43,15 @@ def _config_from_args(args) -> Config:
     cfg = load_config(getattr(args, "config", None), overrides)
     if getattr(args, "exclude_app", None):
         cfg.exclude_bundle_ids = list(cfg.exclude_bundle_ids) + list(args.exclude_app)
+    if cfg.provider.startswith("private_ssh:"):
+        cfg.decider = "local"
+        cfg.stt = "qwen-asr:ja"
+        cfg.live_provider = cfg.grounder = cfg.pointer = ""
+        cfg.key_envs = {}
+        cfg.coordinate_space = "pixels"
+        cfg.frames_per_turn = 1
+        cfg.log_sessions = False
+        return cfg
     _apply_key_envs(cfg, getattr(args, "key_env", None))
     return cfg
 
@@ -50,7 +59,7 @@ def _config_from_args(args) -> Config:
 def _key_vendor(spec: str) -> str | None:
     """The vendor whose key a spec needs (None = no key needed)."""
     vendor, rest = split_spec(spec)
-    if vendor in {"local", "heuristic", "none", "fake", "ollama", "lmstudio", "vllm", "openai-compatible"}:
+    if vendor in {"local", "heuristic", "none", "fake", "private_ssh", "ollama", "lmstudio", "vllm", "openai-compatible"}:
         return None
     if vendor == "structured":
         return _key_vendor(rest)

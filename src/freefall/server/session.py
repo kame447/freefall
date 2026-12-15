@@ -220,7 +220,7 @@ class Session:
         try:
             text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000)
             if text.strip() and not self.guard_tripped():
-                await self.start(text)
+                await self.start(text, direct=True)
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
             await self.emit(
@@ -260,7 +260,7 @@ class Session:
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio)))
                 self.audio.clear()
             case "input.text.append":
-                await self.start(d["text"])
+                await self.start(d["text"], direct=True)
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -344,6 +344,10 @@ class Session:
     def brain(self, provider=None, decider=None, planning=False):
         """planning=True: the provider writes the lines (a task), not the owner (`act`)."""
         cfg = self.cfg
+        if cfg.provider.startswith("private_ssh:") and (
+            provider not in (None, cfg.provider) or decider not in (None, "local")
+        ):
+            raise ValueError("Cloud overrides are disabled on private_ssh")
         decision = get_decider(decider or cfg.decider, cfg)
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
         sink.held.keys = list(self.state.get("held", []))
@@ -377,7 +381,7 @@ class Session:
         if self.stopping or self.job and not self.job.done():
             raise ValueError("busy, stop the active task first")
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None):
+    async def start(self, text, mode=None, provider=None, decider=None, key=None, *, direct=False):
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
@@ -398,7 +402,7 @@ class Session:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
         self.stopped.discard(t.id)
         self.current = t.id
-        self.job = asyncio.create_task(self.plan(b, t))
+        self.job = asyncio.create_task(self.plan(b, t, direct=direct))
         return self.describe(t)
 
     async def fresh(self):
@@ -407,15 +411,38 @@ class Session:
                 raise ValueError("waiting for a fresh frame")
             self.fresh_after = None
 
-    async def plan(self, b, t):
+    async def lab_request(self, b, t, direct):
+        from .. import lab_memory as memory
+        if direct and not self.local and not self.guard_tripped():
+            from ..app_catalog import route
+            reply = await route(self, t.title)
+            if reply:
+                return reply
+            reply = memory.teach(t.title)
+            if reply:
+                return reply
+            reply = memory.recall(t.title)
+            if reply:
+                return reply
+        # Private app inventory, aliases and notes never enter remote planner hints.
+        return None
+
+    async def plan(self, b, t, *, direct=False):
         try:
             await self.publish_tasks()
             await self.label("Thinking")
             async with asyncio.timeout(self.cfg.max_seconds):
-                await self.fresh()
-                result = await b.run(t.title)
-            self.tasks.note(result.summary or result.status, t.id)
-            if result.status != "done":
+                reply = None
+                if self.cfg.provider.startswith("private_ssh:"):
+                    reply = await self.lab_request(b, t, direct)
+                if reply:
+                    self.tasks.note(reply, t.id)
+                    await self.emit("say", text=reply)
+                else:
+                    await self.fresh()
+                    result = await b.run(t.title)
+                    self.tasks.note(result.summary or result.status, t.id)
+            if not reply and result.status != "done":
                 self.stopped.add(t.id)
                 await self.emit(
                     "error",
@@ -437,6 +464,8 @@ class Session:
 
     # ------------------------------------------------------------- live mode
     async def live_start(self, provider=None):
+        if self.cfg.provider.startswith("private_ssh:"):
+            raise ValueError("Use push to talk for private_ssh")
         from ..live import LiveAgent, ProviderGrounder, Resolver, make_backend
 
         if self.live is not None or self.guard_tripped():
