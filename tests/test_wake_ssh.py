@@ -317,3 +317,98 @@ def test_session_prepares_and_releases_local_qwen(monkeypatch):
 
     asyncio.run(scenario())
     local_qwen.unload()
+
+
+def test_command_text_strips_continuous_wake_prefix_without_breaking_compounds():
+    assert command_text("フリー、Slack閉じて") == "Slack閉じて"
+    assert command_text("フリー、スラック閉じて。") == "スラック閉じて。"
+    assert command_text("フリーフォール、下にスクロールして") == "下にスクロールして"
+    assert command_text("フリーホール 次のタブに移動して") == "次のタブに移動して"
+    assert command_text("フリー、キャンセル。") == ""
+    assert command_text("フリー、はい。") == ""
+    # Compound Japanese words starting with フリー must remain untouched
+    assert command_text("フリー素材を調べて") == "フリー素材を調べて"
+    assert command_text("フリーズした") == "フリーズした"
+
+
+def test_find_wake_splits_continuous_boundary_and_rejects_short_noise(monkeypatch):
+    np = pytest.importorskip("numpy")
+    from freefall.audio import wake
+
+    sr = 24000
+    t_wake = np.arange(int(sr * 0.35)) / sr
+    t_cmd = np.arange(int(sr * 0.45)) / sr
+    wake_pcm = (np.sin(2 * np.pi * 440 * t_wake) * 9000).astype("<i2").tobytes()
+    cmd_pcm = (np.sin(2 * np.pi * 880 * t_cmd) * 9000).astype("<i2").tobytes()
+    silence_lead = bytes(4800)  # 100 ms
+    pause_100ms = bytes(4800)  # 100 ms dip
+    short_click = (np.sin(2 * np.pi * 880 * np.arange(int(sr * 0.04)) / sr) * 9000).astype("<i2").tobytes()
+
+    # Mock `hit` so only ~350 ms wake bursts (<= 650 ms padded) match, mimicking wake templates.
+    monkeypatch.setattr(wake, "hit", lambda audio, bank, samples: 12000 <= len(audio) <= 32000)
+
+    # Standalone wake
+    solo_pcm = silence_lead + wake_pcm + silence_lead
+    assert wake.find_wake(solo_pcm, None, []) == ("solo", 0)
+
+    # Continuous wake + 100ms pause + command
+    cont_pcm = silence_lead + wake_pcm + pause_100ms + cmd_pcm + silence_lead
+    kind, offset = wake.find_wake(cont_pcm, None, [])
+    assert kind == "continuous"
+    assert offset % 2 == 0
+    cmd_start = len(silence_lead) + len(wake_pcm) + len(pause_100ms)
+    # Offset must stay inside/after the wake end and before command onset (zero leading clipping)
+    assert len(silence_lead) + len(wake_pcm) - 1920 <= offset <= cmd_start
+
+    # Wake + pause + tiny 40ms click (< 120ms trailing speech) is NOT continuous
+    click_pcm = silence_lead + wake_pcm + pause_100ms + short_click + silence_lead
+    assert wake.find_wake(click_pcm, None, []) == ("none", 0)
+
+    # Wire encoding: legacy 1-byte and --continuous 5-byte
+    assert wake.encode_result("none", 0, continuous=False) == b"0"
+    assert wake.encode_result("solo", 0, continuous=False) == b"1"
+    assert wake.encode_result("none", 0, continuous=True) == b"0\x00\x00\x00\x00"
+    assert wake.encode_result("solo", 0, continuous=True) == b"1\x00\x00\x00\x00"
+    encoded = wake.encode_result("continuous", offset, continuous=True)
+    assert len(encoded) == 5 and encoded[:1] == b"2"
+    assert int.from_bytes(encoded[1:], "little") == offset
+
+
+def test_japanese_continuous_and_solo_wake_against_local_bank(tmp_path):
+    pytest.importorskip("numpy")
+    import shutil
+    import subprocess
+    import wave
+    from freefall.audio import keyword, wake
+
+    bank = keyword.read_bank()
+    if bank is None or not shutil.which("say") or not shutil.which("afconvert"):
+        pytest.skip("local wake bank or macOS speech synthesizer unavailable")
+
+    def synth(name, text):
+        aiff = tmp_path / f"{name}.aiff"
+        wav = tmp_path / f"{name}.wav"
+        subprocess.run(["/usr/bin/say", "-v", "Kyoko", "-r", "180", "-o", str(aiff), text], check=True, timeout=20)
+        subprocess.run(
+            ["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@24000", "-c", "1", str(aiff), str(wav)],
+            check=True, timeout=20,
+        )
+        with wave.open(str(wav), "rb") as w:
+            return bytes(5760) + w.readframes(w.getnframes()) + bytes(5760)
+
+    # Standalone wake phrases
+    for idx, phrase in enumerate(("フリー", "フリーフォール")):
+        kind, offset = wake.find_wake(synth(f"solo_{idx}", phrase), bank, [])
+        assert (kind, offset) == ("solo", 0), phrase
+
+    # Continuous one-breath wake + Japanese command phrases
+    for idx, phrase in enumerate(("フリー、Slack閉じて", "フリー、次のタブに移動して", "フリーフォール、下にスクロールして")):
+        pcm = synth(f"cont_{idx}", phrase)
+        kind, offset = wake.find_wake(pcm, bank, [])
+        assert kind == "continuous", phrase
+        assert 0 < offset < len(pcm) - 9600, phrase
+
+    # Negative phrases must not false-trigger
+    for idx, phrase in enumerate(("フリー素材を調べて", "フリーズした", "フリーダイヤルにかけて", "今日はフリーです", "スリー、閉じて", "ありがとう")):
+        kind, _ = wake.find_wake(synth(f"neg_{idx}", phrase), bank, [])
+        assert kind == "none", phrase

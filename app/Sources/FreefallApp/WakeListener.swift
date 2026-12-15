@@ -1,16 +1,15 @@
 import Foundation
 import FreefallClient
+import FreefallCore
 
-/// Match only a wake utterance locally. After the acknowledgement, the next
-/// utterance takes the same audio path as the push-to-talk shortcut.
+/// Match a local wake utterance, supporting both standalone wake ("フリー" -> "はい、どうぞ" ->
+/// command) and continuous one-breath wake+command ("フリー、Slack閉じて").
+/// Follow-up audio takes the same path as the push-to-talk shortcut.
 final class WakeListener {
     private let mic = MicStreamer()
     private let worker = Process(), input = Pipe(), output = Pipe()
-    private var levels = [Double]()
-    private var audio = Data()
-    private var voiced = 0, quiet = 0
-    private var busy = false
-    private var deadline: TimeInterval = 0
+    private let workerQueue = DispatchQueue(label: "ai.freefall.wake.worker", qos: .userInitiated)
+    private var machine = WakeStateMachine()
     var blocked: () -> Bool = { true }
     var onWake: () -> Void = {}
     var onAudio: (Data) -> Void = { _ in }
@@ -22,7 +21,7 @@ final class WakeListener {
         }
         worker.executableURL = URL(fileURLWithPath: python)
         worker.currentDirectoryURL = URL(fileURLWithPath: root)
-        worker.arguments = ["-I", "-u", "-m", "freefall.audio.wake"]
+        worker.arguments = ["-I", "-u", "-m", "freefall.audio.wake", "--continuous"]
         worker.environment = ProcessInfo.processInfo.environment.filter { ["HOME","PATH","TMPDIR","LANG"].contains($0.key) }
         worker.standardInput = input
         worker.standardOutput = output
@@ -38,57 +37,62 @@ final class WakeListener {
         mic.stop()
         worker.terminationHandler = nil
         if worker.isRunning { worker.terminate() }
-        clear()
-    }
-
-    private func clear() {
-        audio.removeAll(keepingCapacity: true)
-        voiced = 0
-        quiet = 0
+        machine.reset()
     }
 
     // MicStreamer supplies 40 ms chunks of mono, signed PCM16 at 24 kHz.
     private func consume(_ chunk: Data) {
-        guard mic.running, !busy, !blocked() else { clear(); return }
-        let now = ProcessInfo.processInfo.systemUptime
-        if deadline > 0 && now > deadline && voiced == 0 { deadline = 0; clear() }
-        let command = deadline > 0
+        guard mic.running else { machine.reset(); return }
         let level = chunk.withUnsafeBytes { AudioLevel.rms(Array($0.bindMemory(to: Int16.self))) }
-        levels.append(level)
-        if levels.count > 100 { levels.removeFirst() }
-        let floor = levels.count < 25 ? 0.001 : levels.sorted()[levels.count / 6]
-        if level > max(0.00145, floor * 2.1) { voiced += 1; quiet = 0 }
-        else { quiet += 1 }
-        audio.append(chunk)
-        if voiced == 0 {
-            if audio.count > 11520 { audio.removeFirst(audio.count - 11520) }
-            return
-        }
-        if audio.count > 48000 * (command ? 16 : 3) { deadline = 0; clear(); return }
-        guard quiet >= (command ? 14 : 6) else { return }
-        defer { clear() }
-        guard voiced >= (command ? 3 : 2) else { return }
-        deadline = 0
-        if command { onAudio(audio); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let actions = machine.consume(chunk, level: level, now: now, blocked: blocked())
+        handle(actions)
+    }
 
-        var size = UInt32(audio.count).littleEndian
-        let packet = withUnsafeBytes(of: &size) { Data($0) } + audio
-        let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
-        busy = true
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            do {
-                try writer.write(contentsOf: packet)
-                guard let answer = try reader.read(upToCount: 1), !answer.isEmpty else {
-                    throw CocoaError(.fileReadUnknown)
+    private func handle(_ actions: [WakeAction]) {
+        for action in actions {
+            switch action {
+            case .wake:
+                onWake()
+            case .audio(let data):
+                onAudio(data)
+            case .check(let candidate, let token):
+                var size = UInt32(candidate.count).littleEndian
+                let packet = withUnsafeBytes(of: &size) { Data($0) } + candidate
+                let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
+                workerQueue.async { [weak self] in
+                    do {
+                        try writer.write(contentsOf: packet)
+                        let reply = try Self.readExact(5, from: reader)
+                        guard let verdict = WakeStateMachine.decodeResponse(reply) else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                        DispatchQueue.main.async {
+                            guard let self, self.mic.running else { return }
+                            let next = self.machine.resolve(
+                                verdict,
+                                token: token,
+                                now: ProcessInfo.processInfo.systemUptime,
+                                blocked: self.blocked()
+                            )
+                            self.handle(next)
+                        }
+                    } catch {
+                        DispatchQueue.main.async { self?.onFailure() }
+                    }
                 }
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.busy = false
-                    guard self.mic.running, !self.blocked(), answer.first == 49 else { return }
-                    self.deadline = ProcessInfo.processInfo.systemUptime + 9
-                    self.onWake()
-                }
-            } catch { DispatchQueue.main.async { self?.onFailure() } }
+            }
         }
+    }
+
+    private static func readExact(_ count: Int, from handle: FileHandle) throws -> Data {
+        var buffer = Data(capacity: count)
+        while buffer.count < count {
+            guard let part = try handle.read(upToCount: count - buffer.count), !part.isEmpty else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            buffer.append(part)
+        }
+        return buffer
     }
 }

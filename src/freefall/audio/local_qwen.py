@@ -284,12 +284,18 @@ def _recognize(pcm, rate):
     return command_text(result.text)
 
 
+_WAKE_PREFIX = re.compile(r"^(?:フリーフォール|フリーホール|フリー)[、，,\s]+")
+
+
 def command_text(text):
     # Never prompt with an app list. Ignore a repeated call, cancellation or
     # the old leaked vocabulary even when it ends in the middle of a token.
     text = text.strip()
     if re.match(r"^(?:フリー[,、，\s]+)?フリーフォール[,、，\s]+フリーホール(?:[,、，\s]|$)", text):
         return ""
+    stripped = _WAKE_PREFIX.sub("", text, count=1).strip()
+    if stripped != text:
+        text = stripped
     if text.strip(" 。、!！?？,.") in {
         "はい", "フリー", "フリーフォール", "フリーホール",
         "やめて", "キャンセル", "なんでもない", "ご視聴ありがとうございました",
