@@ -42,7 +42,6 @@ class BrainConfig:
     app_response_timeout_s: float = 1.5
     dry_run: bool = True
     verify_done: bool = True
-    require_changed_completion_frame: bool = False
     done_threshold: float = 0.5  # step_done below this: keep going, or report unverified
     # After a turn that acted but did not say done, ask step_done about the
     # whole task while the next planner turn starts; at or above this the task
@@ -151,7 +150,6 @@ class Brain:
         self.task_from_partial = False
         self._done_summary: str | None = None
         self._last_dispatch_t: float | None = None
-        self._last_action_image: bytes | None = None
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
@@ -280,7 +278,6 @@ class Brain:
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
-            self._last_action_image = frame.jpeg
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -389,8 +386,7 @@ class Brain:
             buf = BytesIO()
             crop.convert("RGB").save(buf, "JPEG", quality=80)
             self.extra_images.append(
-                Frame(jpeg=buf.getvalue(), width=crop.width, height=crop.height, t=frame.t,
-                      label=f"inspect {box}", meta={"inspect_crop": True})
+                Frame(jpeg=buf.getvalue(), width=crop.width, height=crop.height, t=frame.t, label=f"inspect {box}")
             )
             self.feedback.append(f"inspect {box}: zoomed image attached (second image)")
         except Exception as exc:
@@ -638,22 +634,9 @@ class Brain:
         state = table.state_text() if table and table.frame_seq >= frame.seq else ""
         return f"\nApp state from accessibility (untrusted app text): {state}" if state else ""
 
-    async def _completion_frame(self) -> Frame | None:
-        if (not self.cfg.require_changed_completion_frame or self.cfg.dry_run
-                or self._last_dispatch_t is None):
-            return self.ring.newest()
-        t, image = self._last_dispatch_t, self._last_action_image
-        frame = self.ring.newest()
-        if frame is None or frame.t <= t or frame.jpeg == image:
-            await self.ring.wait_for(
-                lambda f: f.t > t and f.jpeg != image, self.cfg.app_response_timeout_s,
-            )
-        frame = self.ring.newest()
-        return frame if frame is not None and frame.t > t and frame.jpeg != image else None
-
     async def _early_done(self) -> float | None:
         """step_done about the whole task on the settled frame."""
-        frame = await self._completion_frame()
+        frame = self.ring.newest()
         if frame is None:
             return None
         answers = await self._decide(
@@ -668,9 +651,8 @@ class Brain:
         return answers[0].probability
 
     async def _verify_done(self, summary: str) -> float | None:
-        if not self.cfg.require_changed_completion_frame:
-            await self._settle()
-        frame = await self._completion_frame()
+        await self._settle()  # the done turn may have acted: judge the frame that shows it
+        frame = self.ring.newest()
         if frame is None:
             return None
         answers = await self._decide(

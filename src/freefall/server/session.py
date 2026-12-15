@@ -14,7 +14,6 @@ from PIL import Image
 from ..audio.stt import make_stt
 from ..brain import BrainConfig
 from ..capture.ring import FrameRing
-from ..providers.remote_model_lease import LeaseError
 from ..clock import SessionClock
 from ..decide import Question, get_decider
 from ..providers import get_provider
@@ -34,7 +33,6 @@ class Session:
         self.cfg = cfg
         self.id = "s_" + uuid.uuid4().hex
         self.clock = SessionClock()
-        self.remote_model = None
         self.ring = FrameRing(cfg.ring_size)
         self.tasks = TaskStore()
         self.mode = "dry-run"
@@ -63,8 +61,6 @@ class Session:
         self.capabilities = set()
         self.acted = []  # (t, verb, line) for every acknowledged mutating command
         self.media_seq = 0
-        self.jpeg_received = 0
-        self.jpeg_accepted = 0
         self.frame_guard = None  # optional per-frame privacy check (privacy.FrameGuard)
         self.ax_windows = []  # target window rects from the last ax.result, frame px
         self.ax_frame = None  # [w, h] of the frame those rects belong to
@@ -176,8 +172,6 @@ class Session:
                 raise ValueError("invalid or oversized PCM16")
             self.audio.extend(payload)
             return
-        if kind == 1:
-            self.jpeg_received += 1
         if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
             raise ValueError("invalid frame kind or sequence")
         try:
@@ -218,8 +212,6 @@ class Session:
             ),
             seq=seq,
         )
-
-        self.jpeg_accepted += 1
 
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
@@ -269,11 +261,6 @@ class Session:
                 self.audio.clear()
             case "input.text.append":
                 await self.start(d["text"], direct=True)
-            case "input.standby.launch":
-                text = d.get("text")
-                if not isinstance(text, str) or not text.strip() or len(text) > 500:
-                    raise ValueError("invalid standby launch input")
-                self.start_standby_launch(text)
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -364,11 +351,8 @@ class Session:
         decision = get_decider(decider or cfg.decider, cfg)
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
         sink.held.keys = list(self.state.get("held", []))
-        selected = get_provider(provider or cfg.provider, cfg)
-        if cfg.provider == "private_ssh:configured":
-            selected.model_lease = self.remote_model
         b = SessionBrain(
-            provider=selected,
+            provider=get_provider(provider or cfg.provider, cfg),
             decider=decision,
             ring=self.ring,
             executor=sink,
@@ -387,9 +371,6 @@ class Session:
                 frames_per_turn=cfg.frames_per_turn,
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
-                require_changed_completion_frame=(
-                    cfg.provider.startswith("private_ssh:") and self.mode == "drive" and not self.local
-                ),
             ),
         )
         if self.state:
@@ -416,10 +397,6 @@ class Session:
         except Exception:
             self.mode = previous
             raise
-        if self.remote_model is not None:
-            # Only newly submitted explicit text/voice may retry a terminal
-            # lease. Task activation/replay does not grant this permission.
-            b.provider.allow_model_lease_restart = direct and key is None
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
@@ -434,40 +411,13 @@ class Session:
                 raise ValueError("waiting for a fresh frame")
             self.fresh_after = None
 
-    def start_standby_launch(self, text):
-        # Do not create a brain or a task for this bounded shortcut. If the
-        # app vanished or the alias no longer resolves, report that and stop.
-        self.idle()
-        if (not self.cfg.provider.startswith("private_ssh:") or self.local
-                or self.target_app or self.guard_tripped() or self.stopping):
-            raise ValueError("standby launch is not available")
-        self.validate_mode("drive")
-        if self.mode != "drive" or not self.consent:
-            raise ValueError("standby launch requires Drive and consent")
-        # Keep the WebSocket receive loop available for Stop or lost consent.
-        self.job = asyncio.create_task(self.finish_standby_launch(text))
-
-    async def finish_standby_launch(self, text):
-        from ..app_catalog import standby_launch
-        try:
-            async with asyncio.timeout(self.cfg.max_seconds):
-                reply = await standby_launch(self, text)
-            await self.emit("say", text=reply)
-        except Exception:
-            await self.emit("error", code="standby_launch", message="Cannot start app")
-
     async def lab_request(self, b, t, direct):
         from .. import lab_memory as memory
         if direct and not self.local and not self.guard_tripped():
             from ..app_catalog import PREFIX, route
             from ..voice_intents import handle, intent
             phrase = PREFIX.sub("", t.title.strip())
-            match = intent(phrase)
-            if match and match[0] == "question":
-                reply = memory.recall(phrase)
-                if reply:
-                    return reply
-            if match:
+            if intent(phrase):
                 return await handle(self, b, phrase)
             reply = await route(self, t.title)
             if reply:
@@ -475,10 +425,9 @@ class Session:
             reply = memory.teach(t.title)
             if reply:
                 return reply
-            # A note mentioning a word in a longer command must not swallow the command.
-            if (memory.norm(phrase) in {"記憶を見せて", "覚えたことを教えて"}
-                    or phrase.rstrip("。？?").endswith(("って何", "って何だっけ", "とは", "を思い出して"))):
-                return memory.recall(phrase)
+            reply = memory.recall(t.title)
+            if reply:
+                return reply
         # Private app inventory, aliases and notes never enter remote planner hints.
         return None
 
@@ -495,10 +444,6 @@ class Session:
                     await self.emit("say", text=reply)
                 else:
                     await self.fresh()
-                    if self.remote_model is not None:
-                        await self.label("Qwen 準備中")
-                        await b.provider.prepare_model_for_request()
-                        await self.label("Thinking")
                     result = await b.run(t.title)
                     self.tasks.note(result.summary or result.status, t.id)
             if not reply and result.status != "done":
@@ -508,13 +453,6 @@ class Session:
                     code=result.status,
                     message="Task ended without verification",
                 )
-        except LeaseError as error:
-            message = ("研究室のQwenを準備中です。今回の指示は実行していません。準備ができてから、もう一度指示してください。"
-                       if error.reason == "preparing" else
-                       "研究室のQwenの起動を確認できませんでした。今回の指示は実行していません。")
-            self.stopped.add(t.id)
-            self.tasks.note(message, t.id)
-            await self.emit("error", code="remote_model_unavailable", message=message)
         except TimeoutError:
             message = "Task exceeded its time limit"
             self.stopped.add(t.id)
@@ -663,15 +601,6 @@ class Session:
         if self.local and op in ("act", "decide") and not await self.ring.wait_first():
             raise ValueError("no screen frame")
         match op:
-            case "frame_status":
-                # Owner-only control diagnostics; never return image contents.
-                f = self.ring.newest()
-                return dict(
-                    jpeg_received=self.jpeg_received,
-                    jpeg_accepted=self.jpeg_accepted,
-                    latest_seq=f.seq if f else None,
-                    age_ms=max(0, round((self.clock.now() - f.t) * 1000)) if f else None,
-                )
             case "observe":
                 if not await self.ring.wait_first():
                     raise ValueError("no screen frame")

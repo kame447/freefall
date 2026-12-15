@@ -28,9 +28,8 @@ def socket_path(port):
 
 
 class Hub:
-    def __init__(self, cfg, remote_model=None):
+    def __init__(self, cfg):
         self.cfg = cfg
-        self.remote_model = remote_model
         self.sessions = set()
 
     async def websocket(self, ws):
@@ -38,7 +37,6 @@ class Hub:
             await ws.close(1008, "expected /v1/session")
             return
         s = Session(self.cfg, ws)
-        s.remote_model = self.remote_model
         try:
             raw = await asyncio.wait_for(ws.recv(), 10)
             if not isinstance(raw, str):
@@ -100,26 +98,7 @@ class Hub:
 
 
 async def serve(host, port, cfg):
-    remote_model = None
-    if os.environ.get("FREEFALL_EXIT_WITH_APP") == "1" and cfg.provider == "private_ssh:configured":
-        from ..app_catalog import settings
-        from ..providers.remote_model_lease import AppModelLease, LeaseError, select_endpoint
-        try:
-            endpoint = select_endpoint(settings(), provider=cfg.provider, owned_by_app=True)
-        except LeaseError:
-            # A malformed opt-in profile must not disable the local microphone
-            # or fixed commands, nor silently try the remote request unmanaged.
-            remote_model = AppModelLease(None)
-        else:
-            if endpoint is not None:
-                remote_model = AppModelLease(endpoint)
-    hub = Hub(cfg, remote_model)
-    try:
-        async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None]):
-            async with await asyncio.start_unix_server(hub.control, socket_path(port)):
-                if remote_model is not None and remote_model.endpoint is not None:
-                    remote_model.warm()
-                await asyncio.Future()
-    finally:
-        if remote_model is not None:
-            await remote_model.close()
+    hub = Hub(cfg)
+    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None]):
+        async with await asyncio.start_unix_server(hub.control, socket_path(port)):
+            await asyncio.Future()

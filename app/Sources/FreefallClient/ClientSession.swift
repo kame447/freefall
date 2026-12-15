@@ -37,7 +37,6 @@ public struct SessionEvents {
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
     public var frame: (CapturedFrame) -> Void = { _ in }
-    public var capture: (ScreenCaptureState) -> Void = { _ in }
     public var liveState: (LiveState) -> Void = { _ in }
     public var liveTranscript: (LiveTranscript) -> Void = { _ in }
     public var liveActivity: (LiveActivity) -> Void = { _ in }
@@ -58,8 +57,6 @@ public final class ClientSession {
     public private(set) var busy = false
     public private(set) var stopped = false
     var capturer: ScreenCapturer?
-    private var captureStartup = CaptureStartup()
-    private var captureWatchdog: DispatchWorkItem?
     var tap: UserInputTap?
     var history: FrameHistory
     var frames: [UInt32: Mapping] = [:]
@@ -142,11 +139,7 @@ public final class ClientSession {
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
         capturing = true  // no more retries
-        captureStartup.cancel()
-        captureWatchdog?.cancel()
-        captureWatchdog = nil
         capturer?.stop()
-        capturer = nil
         tap?.stop()
         stateTimer?.invalidate()
         connection.close()
@@ -163,79 +156,31 @@ public final class ClientSession {
         connection.send(Envelope(type: EventType.sessionCreate, ts: clock.now(), data: data))
         events.log("connected to brain, mode \(config.mode.rawValue)")
         if config.captureEnabled { startCapture() }
-        else { events.capture(.disabled) }
         stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
     }
 
     func startCapture() {
-        guard connection.isOpen else { return }
-        guard ScreenCapturer.hasPermission else {
-            events.capture(.permissionRequired)
-            return
-        }
-        let ticket = captureStartup.begin()
         let c = ScreenCapturer(options: configCapture(), clock: clock) { [weak self] f in
-            DispatchQueue.main.async { self?.acceptCaptureFrame(f, ticket: ticket) }
+            DispatchQueue.main.async { self?.sendFrame(f) }
         }
-        c.onLog = { [weak self] m in DispatchQueue.main.async {
-            guard let self, self.captureStartup.isCurrent(ticket) else { return }
-            self.events.log(m)
-        } }
-        c.onError = { [weak self] error in
-            DispatchQueue.main.async { self?.captureFailed(error, ticket: ticket) }
+        c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
+        c.onError = { [weak self] e in
+            DispatchQueue.main.async {
+                self?.events.log(e)
+                if e.contains("target app exited") { self?.capturing = false }
+            }
         }
         capturer = c
         capturing = true
-        events.capture(.starting)
-        // Target-app capture has its own, longer appearance deadline. It must
-        // never fall back to a display when there is no matching window.
-        if configCapture().targetApp == nil {
-            let timeout = DispatchWorkItem { [weak self] in
-                self?.captureFailed("no first screen frame within 4 seconds", ticket: ticket,
-                                    onlyBeforeFrame: true)
-            }
-            captureWatchdog = timeout
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: timeout)
-        }
-        Task { [weak self] in
+        Task {
             do { try await c.start() } catch {
-                await MainActor.run { [weak self] in
-                    self?.captureFailed("capture failed: " + error.localizedDescription, ticket: ticket)
+                await MainActor.run {
+                    self.capturing = false
+                    self.events.log("capture failed: \(error.localizedDescription)")
                 }
             }
         }
         watchTargetApp()
-    }
-
-    private func acceptCaptureFrame(_ frame: CapturedFrame, ticket: UUID) {
-        guard connection.isOpen, captureStartup.isCurrent(ticket) else { return }
-        let first = captureStartup.noteFrame(ticket)
-        sendFrame(frame)
-        if first {
-            captureWatchdog?.cancel()
-            captureWatchdog = nil
-            events.capture(.frameQueued)
-        }
-    }
-
-    private func captureFailed(_ why: String, ticket: UUID, onlyBeforeFrame: Bool = false) {
-        guard connection.isOpen else { return }
-        let permission = ScreenCapturer.hasPermission
-        let result = captureStartup.fail(ticket, onlyBeforeFrame: onlyBeforeFrame,
-                                         allowRetry: permission && configCapture().targetApp == nil)
-        guard result != .stale else { return }
-        captureWatchdog?.cancel()
-        captureWatchdog = nil
-        capturer?.stop()
-        capturer = nil
-        capturing = false
-        events.log(why)
-        if result == .retry {
-            events.log("capture: retrying before the first frame")
-            startCapture()
-        } else {
-            events.capture(permission ? .unavailable(why) : .permissionRequired)
-        }
     }
 
     /// False when target-app capture refused (app not on screen yet) or the
@@ -281,14 +226,7 @@ public final class ClientSession {
         tap?.resetKillSwitch()
     }
 
-    public func sendText(_ text: String, standbyLaunch: Bool = false) {
-        if standbyLaunch {
-            guard !stopped else { return }
-            // A distinct event fails closed on older brains, unlike a flag
-            // they would ignore on input.text.append.
-            send(EventType.inputStandbyLaunch, ["text": text])
-            return
-        }
+    public func sendText(_ text: String) {
         resumeInput()
         send(EventType.inputTextAppend, ["text": text])
     }

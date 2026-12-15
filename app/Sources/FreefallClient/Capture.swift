@@ -61,11 +61,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Diagnostics (target window changes, region switches), logged only,
     /// never sent to the brain.
     public var onLog: ((String) -> Void)?
-    private var _stream: SCStream?
-    var stream: SCStream? {
-        stopLock.lock(); defer { stopLock.unlock() }
-        return _stream
-    }
+    var stream: SCStream?
     let queue = DispatchQueue(label: "freefall.capture")
     var gate = FrameGate()
     var seq: UInt32 = 0
@@ -104,7 +100,6 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     public func start() async throws {
-        if stopped { throw Self.stoppedError }
         var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         // A just-launched app can take a moment to appear in the shareable
         // content. Wait for it; never fall back to the whole display, or the
@@ -172,10 +167,9 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         if stopped { throw Self.stoppedError }
         try await s.startCapture()
-        if !attachStartedStream(s) {
-            try? await s.stopCapture() // stop() raced the asynchronous start
-            throw Self.stoppedError
-        }
+        stream = s
+        lastRegionCheck = clock.now()
+        if stopped { stop() }  // stop() raced the asynchronous start
     }
 
     static let stoppedError = NSError(domain: "Freefall", code: 3, userInfo: [NSLocalizedDescriptionKey: "capture stopped"])
@@ -191,7 +185,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     var fullDisplay: DisplayGeometry
     var targetPID: pid_t?
-    lazy var lastRegionCheck = clock.now()
+    var lastRegionCheck: Double = 0
 
     func configuration(for area: DisplayGeometry) -> SCStreamConfiguration {
         let cfg = SCStreamConfiguration()
@@ -294,19 +288,12 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return display
     }
 
-    private func attachStartedStream(_ candidate: SCStream) -> Bool {
-        stopLock.lock(); defer { stopLock.unlock() }
-        guard !_stopped else { return false }
-        _stream = candidate
-        return true
-    }
-
     public func stop() {
         stopLock.lock()
         _stopped = true
-        let s = _stream
-        _stream = nil
         stopLock.unlock()
+        let s = stream
+        stream = nil
         Task { try? await s?.stopCapture() }
     }
 

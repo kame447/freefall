@@ -9,29 +9,12 @@
 #
 # Notarization is a separate, manual step (xcrun notarytool); this script never
 # uploads anything.
-#   FREEFALL_STABLE_SIGNING=1 scripts/bundle.sh uses a local identity (no secure timestamp).
 set -eu
 cd "$(dirname "$0")/.."
 
 CONFIG="${FREEFALL_CONFIG:-release}"
 SIGN_ID="${FREEFALL_SIGN_ID:-}"
 OUT="build"
-SIGN_KC=""
-if [ "${FREEFALL_STABLE_SIGNING:-0}" = "1" ]; then
-  [ -z "$SIGN_ID" ] || { echo "Choose local stable signing or a Developer ID, not both." >&2; exit 2; }
-  SIGN_ID="$(/usr/bin/python3 scripts/local-dot-signing.py)"
-  SIGN_KC="$HOME/Library/Keychains/freefall-dot-signing.keychain-db"
-fi
-
-sign_local_or_distribution() {
-  if [ -n "$SIGN_KC" ]; then
-    codesign --force --options runtime --timestamp=none --keychain "$SIGN_KC" --sign "$SIGN_ID" "$@"
-  elif [ -n "$SIGN_ID" ]; then
-    codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$@"
-  else
-    codesign --force --options runtime --sign - "$@"
-  fi
-}
 
 echo "==> swift build -c $CONFIG (FreefallApp, FixtureApp, freefall-client)"
 swift build -c "$CONFIG" --product FreefallApp
@@ -50,7 +33,11 @@ make_app() {
     cp "$icon" "$app/Contents/Resources/$(basename "$icon")"
   fi
   printf 'APPL????' > "$app/Contents/PkgInfo"
-  sign_local_or_distribution --entitlements "$ents" "$app"
+  if [ -n "$SIGN_ID" ]; then
+    codesign --force --options runtime --timestamp --entitlements "$ents" --sign "$SIGN_ID" "$app"
+  else
+    codesign --force --options runtime --entitlements "$ents" --sign - "$app"
+  fi
   codesign --verify --strict "$app"
   echo "    built $app ($(codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Signature)' | tr '\n' ' '))"
 }
@@ -60,7 +47,11 @@ make_app "Freefall" FreefallApp Resources/Freefall-Info.plist Resources/Freefall
 make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/FixtureApp.entitlements
 # Headless client next to the apps, same signature.
 cp "$BIN/freefall-client" "$OUT/freefall-client"
-sign_local_or_distribution "$OUT/freefall-client"
+if [ -n "$SIGN_ID" ]; then
+  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$OUT/freefall-client"
+else
+  codesign --force --options runtime --sign - "$OUT/freefall-client"
+fi
 
 plutil -lint "$OUT/Freefall.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
 echo "==> done: $OUT/Freefall.app $OUT/FixtureApp.app $OUT/freefall-client"

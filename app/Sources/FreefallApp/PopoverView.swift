@@ -18,7 +18,7 @@ struct PopoverView: View {
                 brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
             }
             Toggle("Freefallを稼働", isOn: Binding(get: { state.running }, set: { state.setRunning($0) }))
-                .toggleStyle(CanopySwitch()).padding(.horizontal, 14).padding(.bottom, 6)
+                .toggleStyle(.switch).padding(.horizontal, 14).padding(.bottom, 6)
             if state.running {
                 Text(state.readiness).font(T.caption).foregroundStyle(P.ink2).padding(.bottom, 8)
                 askField.padding(.horizontal, 14).padding(.bottom, 10)

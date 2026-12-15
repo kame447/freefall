@@ -57,7 +57,6 @@ final class AppState: ObservableObject {
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
 
     @Published var status: ConnectionStatus = .off
-    @Published private var captureState: ScreenCaptureState = .disabled
     @Published var label: BuddyState = .idle
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
@@ -79,7 +78,7 @@ final class AppState: ObservableObject {
     let defaults = UserDefaults.standard
     let overlay = OverlayController()
     let brain = BrainProcess()
-    var pendingText: [(text: String, standbyLaunch: Bool)] = []
+    var pendingText: [String] = []
     var forcedMode: InputMode?
     var session: ClientSession?
     let mic = MicStreamer()
@@ -179,8 +178,7 @@ final class AppState: ObservableObject {
         cfg.capture.maxEdge = 1920
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
-        captureState = screenEnabled ? .starting : .disabled
-        cfg.captureEnabled = screenEnabled
+        cfg.captureEnabled = screenEnabled && CGPreflightScreenCaptureAccess()
         cfg.capture.includeOwnWindows = letModelSeeFreefall
         overlay.setVisibleToCapture(letModelSeeFreefall)
         cfg.speakLive = false
@@ -198,7 +196,7 @@ final class AppState: ObservableObject {
             self.status = .connected
             let queued = self.pendingText
             self.pendingText.removeAll()
-            queued.forEach { self.session?.sendText($0.text, standbyLaunch: $0.standbyLaunch) }
+            queued.forEach { self.session?.sendText($0) }
             self.flushVoice()
         }
         s.events.disconnected = { [weak self, weak s] why in
@@ -221,27 +219,21 @@ final class AppState: ObservableObject {
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
         s.events.commandDone = { [weak self] c, out in self?.commandDone(c, out) }
         s.events.clock = { [weak self] c in self?.clock(c) }
-        s.events.capture = { [weak self, weak s] state in
-            guard let self, let s, self.session === s, self.captureState != state else { return }
-            self.captureState = state
-        }
         s.events.log = { NSLog("Freefall: %@", $0) }
         status = .connecting
         session = s
         s.start()
     }
 
-    func ask(_ text: String) { queueRequest(text, standbyLaunch: false) }
-
-    private func queueRequest(_ text: String, standbyLaunch: Bool) {
+    func ask(_ text: String) {
         guard running, !training else { return }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         if let session, status == .connected {
-            session.sendText(t, standbyLaunch: standbyLaunch)  // also resumes input after a stop
+            session.sendText(t)  // also resumes input after a stop
         } else {
             // Sent once the session is up (the brain may take a few seconds to start).
-            pendingText.append((t, standbyLaunch))
+            pendingText.append(t)
             if status != .connecting { connect() }
         }
         draft = ""
@@ -259,7 +251,7 @@ final class AppState: ObservableObject {
         demoSaid = ""
         demoTaskID = nil
         forcedMode = .dryRun
-        pendingText = [("画面の文字からボタンを一つ選び、何をするものかを日本語で say で説明して done で終了してください。操作はしないでください。", false)]
+        pendingText = ["画面の文字からボタンを一つ選び、何をするものかを日本語で say で説明して done で終了してください。操作はしないでください。"]
         connect()
     }
 
@@ -296,15 +288,8 @@ final class AppState: ObservableObject {
         }
     }
     var readiness: String {
-        if screenEnabled {
-            switch captureState {
-            case .permissionRequired: return "画面収録の許可が必要です · 設定 → Privacy"
-            case .unavailable: return "画面を取得できません · 設定 → Privacy"
-            case .starting where status == .connected: return "最初の画面を待っています"
-            default: break
-            }
-        }
         if preferMic && !wakeEnabled && !listening { return "待ち受け停止中 · 設定 → Voice" }
+        if screenEnabled && !CGPreflightScreenCaptureAccess() { return "画面収録の許可が必要です · 設定 → Privacy" }
         if !AXIsProcessTrusted() { return "アクセシビリティの許可が必要です" }
         return wakeEnabled ? wakeNote : "テキスト入力 · Drive"
     }
@@ -320,7 +305,6 @@ final class AppState: ObservableObject {
         greeting?.stop()
         session?.close()
         session = nil
-        captureState = .disabled
         screenEnabled = false
         brainNote = nil
         status = .off
@@ -359,7 +343,11 @@ final class AppState: ObservableObject {
             microphone = nextMic
             let nextScreen = CGPreflightScreenCaptureAccess()
             let nextInput = CGPreflightListenEventAccess()
-            if (nextScreen != screen && self.screenEnabled) || (nextInput && !input) {
+            // A newly installed poll can already have sampled changed permission,
+            // even though the existing session was configured under the old value.
+            let staleCapture = self.screenEnabled
+                && (self.session.map { $0.config.captureEnabled != nextScreen } ?? false)
+            if staleCapture || (nextScreen != screen && self.screenEnabled) || (nextInput && !input) {
                 self.connect()
             }
             screen = nextScreen
@@ -427,7 +415,6 @@ final class AppState: ObservableObject {
             self.speech.speak(answer)
         }
         listener.onCommand = { [weak self] text in self?.wakeNote = String(text.prefix(38)); self?.ask(text) }
-        listener.onStandbyLaunch = { [weak self] text in self?.queueRequest(text, standbyLaunch: true) }
         listener.onFailure = { [weak self, weak listener] in
             guard let self, let listener, self.wake === listener else { return }
             self.wakeEnabled = false
@@ -590,22 +577,8 @@ enum HistoryStore {
     }
     static func load() -> [TaskRecord] {
         guard let d = try? Data(contentsOf: url) else { return [] }
-        return decode(d)
+        return (try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []
     }
-
-    static func decode(_ data: Data, recoveredAt: Date = Date()) -> [TaskRecord] {
-        let history = (try? JSONDecoder().decode([TaskRecord].self, from: data)) ?? []
-        // History is a snapshot from the previous GUI process, not a live queue.
-        // An interrupted record must never block the microphone or a new task.
-        return history.map { old in
-            guard old.state == "active" || old.state == "queued" else { return old }
-            var interrupted = old
-            interrupted.state = "stopped"
-            interrupted.ended = old.ended ?? max(old.started, recoveredAt)
-            return interrupted
-        }
-    }
-
     static func save(_ t: [TaskRecord]) {
         if let d = try? JSONEncoder().encode(Array(t.prefix(200))) { try? d.write(to: url, options: .atomic) }
     }

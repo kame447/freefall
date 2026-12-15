@@ -35,7 +35,7 @@ plist="$dest/Contents/Info.plist"
 cp Resources/Freefall-Info.plist "$plist"
 bundle=$(../.venv/bin/python -c 'import json,pathlib; p=pathlib.Path.home()/"Library/Application Support/Freefall/Private/config.json"; print((json.loads(p.read_text()) if p.exists() else {}).get("bundle","ai.freefall.app.local"))')
 plutil -replace CFBundleIdentifier -string "$bundle" "$plist"
-plutil -replace NSScreenCaptureUsageDescription -string "指示時に画面の文字・位置と、設定により画面画像をSSH先に送ります。" "$plist"
+plutil -replace NSScreenCaptureUsageDescription -string "画面を Mac で読み取り、指示を出したときに文字と位置を設定した推論先 に伝えます。" "$plist"
 plutil -replace NSMicrophoneUsageDescription -string "音声指示を Mac 上の Qwen3-ASR で日本語の文字に変換します。" "$plist"
 plutil -replace NSAccessibilityUsageDescription -string "許可したモードでボタンを押したり、文字を入力したりします。" "$plist"
 printf 'APPL????' > "$dest/Contents/PkgInfo"

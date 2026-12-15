@@ -45,13 +45,6 @@ def intent(text):
     if send:
         return send
     s = clean(normalize_request(text))
-    # Explicit actions are not guidance questions. Keep the target and
-    # operation for the existing visual planner; never rewrite them as commands.
-    if not re.search(r"閉じ|削除|送信|消して|しないで|ないで", s) and re.search(
-        r"(?:エージェント.{0,12}(?:起動して|立ち上げて|作成して|追加して|増やして)"
-        r"|(?:推論量|思考量|エフォート|effort).{0,20}(?:上げて|増やして|変更して|変えて|切り替えて))$", s
-    ):
-        return "planner", ""
     if SCREEN.fullmatch(s) or (re.search(
         r"(?:使い方|操作方法|やり方|どうすれば|どこ押す|どこを押す|何のアプリ|なんのアプリ|画面に何|画面に何が|画面の内容|画面の説明|設定の仕方|推論量|思考量|エフォート|effort|エージェント.{0,12}(?:起動|立ち上|作成|追加|増や)|設定.{0,10}(?:教えて|変えたい|いじりたい))", s
     ) and not re.search("閉じて|送信して", s)):
@@ -73,11 +66,8 @@ def intent(text):
     tab = parse(s)
     if tab:
         return tab
-    if SCREEN.match(clean(text)) and re.search(
-            r"(?:何|どれ|どう|どこ|なに|わかる|分かる|概要|意味|読んで|要約|説明|教えて|確認して|見える|思う|なの|かな|[？?])$", s):
+    if SCREEN.match(clean(text)):
         return "screen", ""
-    if re.search(r"(?:どこにある|どこですか|何が見える|何色|何が映ってる|要約して|説明して|教えて|読んで)$", s):
-        return "question", ""
     return None
 
 
@@ -127,31 +117,18 @@ async def handle(session, brain, text):
     if kind == "send":
         from .dm import compose
         return await compose(session, brain, arg, frame)
-    if kind in ("screen", "question"):
+    if kind == "screen":
         from .app_guide import explain
         return await explain(session, brain, normalize_request(text), frame)
-    if kind == "planner":
-        from .app_catalog import settings
-        if settings().get("send_images") is not True:
-            return "画面を使う操作には、画像を研究室に送る設定が必要です。"
-        if session.stopping or session.guard_tripped() or not session.consent or session.mode != "drive":
-            return "操作を中止しました。"
-        return None  # Keep the normal planner, action gate, and client acknowledgement.
     if kind == "tab":
-        from .app_catalog import settings
         from .app_guide import foreground
-        from .tabs import VISUAL_LOOKUP, command
-        visual = settings().get("send_images") is True
+        from .tabs import command
         app = foreground()
-        line = await asyncio.to_thread(command, frame, arg, app, allow_visual_fallback=visual)
-        if not app or foreground() != app or session.clock.now() - frame.t > 4:
-            return "画面が変わったため、タブの選択を中止しました。"
-        if line is VISUAL_LOOKUP:
-            if not visual or session.stopping or session.guard_tripped() or not session.consent or session.mode != "drive":
-                return "操作を中止しました。"
-            return None  # No deterministic action was sent.
+        line = await asyncio.to_thread(command, frame, arg, app)
         if not line:
             return "対象のタブを特定できません。次のタブ、前のタブ、またはブラウザの番号で指定してください。"
+        if not app or foreground() != app or session.clock.now() - frame.t > 4:
+            return "画面が変わったため、タブの選択を中止しました。"
     elif kind == "key":
         line = "press " + arg
     else:
