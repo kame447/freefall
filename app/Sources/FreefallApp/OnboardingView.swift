@@ -11,6 +11,7 @@ struct OnboardingView: View {
     @StateObject var perms = PermissionsModel()
     @ViewState var page: Page = .microphone
     @ViewState var replied = false
+    @ViewState var personalize = false
     var finish: () -> Void = {}
 
     /// `page` and `replied` set the initial values of the matching @State, so the
@@ -24,7 +25,7 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            art.frame(height: page == .sayHi ? 260 : page == .model ? 160 : 200).clipped()
+            art.frame(height: page == .sayHi ? 192 : page == .model ? 160 : 200).clipped()
             VStack(alignment: .leading, spacing: 0) {
                 progress.padding(.bottom, 14)
                 content
@@ -39,6 +40,7 @@ struct OnboardingView: View {
         .background(P.surface)
         .ignoresSafeArea()
         .animation(Theme.Motion.soft, value: page)
+        .sheet(isPresented: $personalize) { VoiceSetup(state: state) }
         .onAppear { perms.poll() }
         .onDisappear { perms.stopPolling() }
         .task(id: grantedPage) {
@@ -122,6 +124,8 @@ struct OnboardingView: View {
             }
             .padding(.bottom, 16)
             HStack(spacing: 10) {
+                Button("声とよく使う言葉を登録") { personalize = true }
+                    .buttonStyle(SecondaryButton())
                 Button("Driveで使い始める") {
                     state.driveConsent = true
                     state.onboarded = true

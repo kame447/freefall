@@ -18,6 +18,10 @@ final class WakeListener {
     var onCommand: (String) -> Void = { _ in }
     var onFailure: () -> Void = {}
 
+    var trainingMode: UInt8 = 0
+    var trainingWords: [String] = []
+    var onSample: (String) -> Void = { _ in }
+
     func start() throws {
         guard let install = BrainProcess.readInstall(), let python = install.python, let root = install.root else {
             throw CocoaError(.fileNoSuchFile)
@@ -64,7 +68,7 @@ final class WakeListener {
         levels.append(level)
         if levels.count > 100 { levels.removeFirst() }
         let floor = levels.count < 25 ? 0.001 : levels.sorted()[levels.count / 6]
-        if level > max(0.002, floor * 2.1) {
+        if level > max(0.00145, floor * 2.1) {
             if voiced == 0 { onStatus("音声を検出") }
             voiced += 1
             quiet = 0
@@ -85,7 +89,7 @@ final class WakeListener {
         }
         guard quiet >= (command ? 13 : 6) else { return }
         defer { clear() }
-        guard voiced >= 3 else {
+        guard voiced >= (command ? 3 : 2) else {
             onStatus("待ち受け中")
             return
         }
@@ -93,10 +97,15 @@ final class WakeListener {
         onStatus("認識中…")
         busy = true
         let allowOpen = driveAllowed()
-        var packet = Data([command ? 1 : 0])
-        var size = UInt32(audio.count).littleEndian
+        var packet = Data([trainingMode != 0 ? trainingMode : (command ? 1 : 0)])
+        var payload = audio
+        if trainingMode == 3, let data = try? JSONEncoder().encode(trainingWords), data.count <= 4096 {
+            var length = UInt16(data.count).littleEndian
+            payload = withUnsafeBytes(of: &length) { Data($0) } + data + audio
+        }
+        var size = UInt32(payload.count).littleEndian
         withUnsafeBytes(of: &size) { packet.append(contentsOf: $0) }
-        packet.append(audio)
+        packet.append(payload)
         let message = packet
         let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -113,6 +122,10 @@ final class WakeListener {
                     guard let self else { return }
                     self.busy = false
                     guard self.mic.running, !self.blocked() else { return }
+                    if self.trainingMode != 0 {
+                        self.onSample(reply)
+                        return
+                    }
                     self.onStatus("待ち受け中")
                     guard !reply.isEmpty else { return }
                     if !command && (reply.hasPrefix("launch:") || reply.hasPrefix("intent:")) {

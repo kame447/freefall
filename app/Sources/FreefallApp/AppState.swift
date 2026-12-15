@@ -226,7 +226,7 @@ final class AppState: ObservableObject {
     }
 
     func ask(_ text: String) {
-        guard running else { return }
+        guard running, !training else { return }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         if let session, status == .connected {
@@ -353,6 +353,15 @@ final class AppState: ObservableObject {
 
     private var greeting: AVAudioPlayer?
     private var wake: WakeListener?
+    @Published var training = false
+    var trainer: WakeListener?
+    func endTraining() {
+        trainer?.stop()
+        trainer = nil
+        guard training else { return }
+        training = false
+        if running && preferMic && onboarded && driveConsent { wakeEnabled = true }
+    }
     @Published var wakeEnabled = false {
         didSet {
             guard wakeEnabled != oldValue else { return }
@@ -362,6 +371,7 @@ final class AppState: ObservableObject {
     }
 
     private func beginWake() {
+        guard !training else { wakeEnabled = false; return }
         guard MicStreamer.permission == .authorized else {
             wakeEnabled = false
             wakeNote = "マイクの許可が必要です。設定 → Privacy"
@@ -410,6 +420,9 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        trainer?.stop()
+        trainer = nil
+        training = false
         resumeWake = false
         wakeEnabled = false
         cancelVoice()
@@ -439,7 +452,7 @@ final class AppState: ObservableObject {
     }
 
     func startListening() {
-        guard running else { return }
+        guard running, !training else { return }
         guard !listening, !voiceReady else { return }
         guard MicStreamer.permission == .authorized else {
             PermissionsModel.open("Privacy_Microphone")

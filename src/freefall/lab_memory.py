@@ -83,7 +83,7 @@ def teach(text):
 def recall(text):
     query = norm(text)
     setup()
-    for name in ("MEMORY.md", "USER.md"):
+    for name in ("MEMORY.md", "USER.md", "Starter.md"):
         for line in reversed(read(ROOT / name, 65536).splitlines()):
             if line.startswith("- ") and " → " in line:
                 key, value = line[2:].split(" → ", 1)

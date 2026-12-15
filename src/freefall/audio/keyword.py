@@ -57,6 +57,10 @@ def assess(pcm, bank):
     if positive[best] and not short[best] and sim[best] >= .65 and margin >= .06:
         return "wake"
     # For a short near-homophone require both the recognizer and acoustic evidence.
+    # A brief vowel is common in casual speech. Keep the ASR check and
+    # require stronger acoustic evidence as the duration gets shorter.
+    if 24 <= n < 40 and sim[short].max() >= .70 and margin >= -.055:
+        return "short"
     if n < 31 or margin < -.02:
         return "uncertain"
     return None

@@ -62,6 +62,10 @@ def intent(text):
     key = SHORTCUTS.get(s.replace("を",""))
     if key:
         return "key", key
+    from .tabs import parse
+    tab = parse(s)
+    if tab:
+        return tab
     if SCREEN.match(clean(text)):
         return "screen", ""
     return None
@@ -116,7 +120,16 @@ async def handle(session, brain, text):
     if kind == "screen":
         from .app_guide import explain
         return await explain(session, brain, normalize_request(text), frame)
-    if kind == "key":
+    if kind == "tab":
+        from .app_guide import foreground
+        from .tabs import command
+        app = foreground()
+        line = await asyncio.to_thread(command, frame, arg, app)
+        if not line:
+            return "対象のタブを特定できません。次のタブ、前のタブ、またはブラウザの番号で指定してください。"
+        if not app or foreground() != app or session.clock.now() - frame.t > 4:
+            return "画面が変わったため、タブの選択を中止しました。"
+    elif kind == "key":
         line = "press " + arg
     else:
         from .providers._lab_ocr import labels

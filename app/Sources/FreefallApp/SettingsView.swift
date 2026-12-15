@@ -21,6 +21,7 @@ struct SettingsView: View {
     }
 
     @ObservedObject var state: AppState
+    @ViewState var personalize = false
     @ViewState var pane: Pane? = .general
 
     var body: some View {
@@ -169,6 +170,9 @@ struct SettingsView: View {
             Section(header: FormHeader("Voice")) {
                 Toggle("「フリー」などで待ち受け", isOn: $state.preferMic)
                 Text("Mac内で常時マイクを使用。「フリー」「フリーホール」「フリーフォール」のいずれかを単独で呼び、『はい』の後、約8秒以内に話し始めてください。次の一言が指示になります。周囲の声でも反応します。手動録音後は待ち受けに戻ります。").font(T.callout)
+                Button("声とよく使う言葉を登録・変更") { personalize = true }
+                    .sheet(isPresented: $personalize) { VoiceSetup(state: state) }
+                StarterButton()
                 Button("記憶フォルダを開く") {
                     NSWorkspace.shared.open(BrainProcess.installURL.deletingLastPathComponent().appendingPathComponent("Memory"))
                 }

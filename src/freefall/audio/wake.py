@@ -6,15 +6,16 @@ import unicodedata
 
 from ..app_catalog import settings, standby, PREFIX
 from ..voice_intents import intent
+from . import personal
 from .keyword import assess, read_bank
 from .local_qwen import _load, _recognize
 
 WORDS = ["フリー", "フリーフォール", "フリーホール"]
 
 
-def vocabulary():
+def vocabulary(extra=()):
     words = settings().get("hotwords", [])
-    return WORDS + [w for w in words if isinstance(w, str) and 0 < len(w) < 40][:12]
+    return WORDS + list(extra) + [w for w in words if isinstance(w, str) and 0 < len(w) < 40][:12]
 
 
 def detect(text, command):
@@ -29,25 +30,64 @@ def detect(text, command):
             phrase = text.strip()[called.end():].strip()
             if intent(phrase):
                 return "intent:" + phrase
-        return standby(text)
+        launch = standby(text)
+        if launch:
+            return launch
+        # A direct, addressed request can continue to the regular session.
+        # Never route free-form ambient speech just because it starts with "free".
+        if called and re.match(r"^(?:フリー(?:フォール|ホール)?|ふりー)", text.strip()):
+            if re.search(r"(?:教えて|説明して|確認して|見て|探して|調べて|選んで|移動して|スクロールして|切り替えて|覚えて|って言ったら.{1,32})[！!。？?]*$", phrase):
+                return "intent:" + phrase[:500]
+        return ""
     if wake or clean in {"", "キャンセル", "ヤメテ", "取リ消シ", "ナンデモナイ", "ハイ", "ゴ視聴アリガトウゴザイマシタ"}:
         return ""
     return text.strip()[:500]
 
 
 def classify(audio, command, bank):
+    samples, words = personal.load()
     if command:
+        if words:
+            return detect(_recognize(audio, 24000, words), True)
         return detect(_recognize(audio, 24000), True)
     cue = assess(audio, bank)
     if cue == "wake":
         return "wake"
-    text = _recognize(audio, 24000, vocabulary())
+    text = _recognize(audio, 24000, vocabulary(words))
     result = detect(text, False)
     if not result and PREFIX.match(text.strip()):
         result = detect(_recognize(audio, 24000), False)
-    if result == "wake" and cue == "uncertain":
-        return ""
+    if result in ("", "wake") and cue in ("uncertain", "short", None):
+        near = re.fullmatch(r"(フリー+|ふりー+|フリィ|フリ|ふり|振り|free)[、。！？!?,.]*", text.strip(), re.I)
+        if near and personal.matches(audio, samples):
+            return "wake"
+        if result == "wake" and cue == "uncertain":
+            return ""
+        if result == "wake" and cue == "short" and not near:
+            return ""
     return result
+
+
+def training_reply(audio, mode):
+    if mode == 2:
+        sample = personal.encode(audio)
+        if not sample:
+            return ""
+        text = _recognize(audio, 24000, vocabulary()).strip()
+        if re.fullmatch(r"(フリー+|ふりー+|フリィ|フリ|ふり|振り|free)[、。！？!?,.]*", text, re.I):
+            return "sample:" + sample
+        return ""
+    if len(audio) < 2:
+        return ""
+    n = int.from_bytes(audio[:2], "little")
+    try:
+        words = json.loads(audio[2:2+n])
+    except ValueError:
+        return ""
+    if not isinstance(words, list) or not all(isinstance(w, str) for w in words):
+        return ""
+    text = _recognize(audio[2+n:], 24000, vocabulary(words[:8])).strip()
+    return "trial:" + text[:100] if text else ""
 
 
 def main():
@@ -59,7 +99,7 @@ def main():
     _recognize(tone.tobytes(), 24000, vocabulary())
     source = sys.stdin.buffer
     while header := source.read(5):
-        if len(header) != 5 or header[0] not in (0, 1):
+        if len(header) != 5 or header[0] not in (0, 1, 2, 3, 4):
             return
         size = int.from_bytes(header[1:], "little")
         if not 0 < size <= 48000 * 16:
@@ -67,7 +107,12 @@ def main():
         audio = source.read(size)
         if len(audio) != size:
             return
-        reply = classify(audio, header[0], bank)
+        if header[0] == 4:
+            reply = "hit" if classify(audio, False, bank) == "wake" else "miss"
+        elif header[0] >= 2:
+            reply = training_reply(audio, header[0])
+        else:
+            reply = classify(audio, header[0], bank)
         del audio
         print(json.dumps(reply, ensure_ascii=False), flush=True)
 
