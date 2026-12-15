@@ -1,3 +1,9 @@
+> [!TIP]
+> X の動画で「フリー」と呼びかけて Mac を操作する日本語版を見た方へ
+> [動画版を開く](https://github.com/kame447/freefall/tree/feature/local-assistant) ｜ [導入手順](https://github.com/kame447/freefall/blob/feature/local-assistant/LOCAL_ASSISTANT.md) ｜ [呼び名と操作の教え方](https://github.com/kame447/freefall/blob/feature/local-assistant/CUSTOMIZE_JA.md) ｜ [推奨モデルと接続](https://github.com/kame447/freefall/blob/feature/local-assistant/INFERENCE_JA.md)
+>
+> アプリ起動は Apple Silicon Mac だけで試せます。動画版は `feature/local-assistant` ブランチにあります。このページの main をそのままダウンロードすると別の版になります。
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/freefall-logo-dark.png">
