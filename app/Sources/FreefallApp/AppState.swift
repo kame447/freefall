@@ -321,6 +321,26 @@ final class AppState: ObservableObject {
         didSet { defaults.set(wakeEnabled, forKey: "freefallWakeEnabled"); refreshWake() }
     }
     @Published var wakeNote = ""
+    @Published var practicingWake = false
+    private var reconnectAfterPractice = false
+    var practiceMicrophone: UInt32? { chosenMicrophone }
+
+    func beginPractice() {
+        guard !live, !listening, current == nil, !practicingWake, session?.stopped != true else { return }
+        reconnectAfterPractice = session != nil || status == .connecting
+        practicingWake = true
+        connectionAttempt = UUID()
+        stopWake()
+        session?.close()
+        session = nil
+        status = .off
+    }
+
+    func endPractice() {
+        practicingWake = false
+        if reconnectAfterPractice { connect() }
+        reconnectAfterPractice = false
+    }
     private var wake: WakeListener?
 
     func stopWake() {
@@ -330,7 +350,7 @@ final class AppState: ObservableObject {
     }
 
     func refreshWake() {
-        guard wakeEnabled, status == .connected, !listening, !live, disclosureAccepted else {
+        guard !practicingWake, wakeEnabled, status == .connected, !listening, !live, disclosureAccepted else {
             stopWake()
             return
         }
@@ -647,6 +667,7 @@ final class AppState: ObservableObject {
 
     /// Start the local brain if needed (and allowed), then open the session.
     func connect() {
+        guard !practicingWake else { return }
         reconnectWork?.cancel()  // a connect now replaces a scheduled retry
         reconnectWork = nil
         let attempt = UUID()
@@ -759,6 +780,7 @@ final class AppState: ObservableObject {
     }
 
     func openSession(at url: URL) {
+        guard !practicingWake else { return }
         session?.close()
         var cfg = SessionConfig()
         cfg.brainURL = url
@@ -861,6 +883,7 @@ final class AppState: ObservableObject {
     /// by the model or the Live model, so the brain starts it as a model task
     /// (origin "model") and it never becomes a remembered task or preference.
     func ask(_ text: String, replay: Bool = false) {
+        guard !practicingWake else { return }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         if let session, status == .connected, disclosureAccepted {
@@ -939,6 +962,7 @@ final class AppState: ObservableObject {
     /// Live on: the mic streams continuously to the live model, which watches
     /// the screen and acts through the same safety gate and modes.
     func setLive(_ on: Bool) {
+        guard !practicingWake else { return }
         if on == live { return }
         if !on { wantsLive = false; endLive(notify: true); return }
         // Live streams the mic to its model: refused while the voice stays on
@@ -989,6 +1013,7 @@ final class AppState: ObservableObject {
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     func startListening() {
+        guard !practicingWake else { return }
         session?.stopSpeaking()  // the talk shortcut silences Freefall at once
         guard !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }

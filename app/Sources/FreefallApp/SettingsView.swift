@@ -356,7 +356,12 @@ struct SettingsView: View {
                 }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
                 Toggle("「フリー」で呼び出す", isOn: $state.wakeEnabled)
-                Text("呼びかけはMac内で判定します。応答音の後に指示を話すと、手動録音と同じ経路で処理します。Live中は待ち受けを休止します。")
+                Button("声を登録・練習する") { state.beginPractice() }
+                    .disabled(state.listening || state.live || state.current != nil || state.session?.stopped == true)
+                    .sheet(isPresented: $state.practicingWake, onDismiss: { state.endPractice() }) {
+                        WakePractice(state: state)
+                    }
+                Text("「フリー次のタブを開いて」と続けて話せます。「フリー」だけなら応答後に指示を話してください。呼びかけはMac内で判定します。")
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.wakeEnabled { Text(state.wakeNote).font(T.callout) }
                 Text("The microphone opens for the talk keys, wake listening or Live. A chosen microphone that is unplugged falls back to the system default.")
