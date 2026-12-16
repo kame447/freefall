@@ -53,6 +53,7 @@ def test_wake_word_applies_to_every_utterance(tmp_path, monkeypatch):
     pipe = audio.VoicePipeline(
         stt,
         decider,
+        early=True,
         partial_every_s=0,
         require_wake_word=True,
         on_intent=intents.append,
@@ -72,6 +73,8 @@ def test_wake_word_applies_to_every_utterance(tmp_path, monkeypatch):
         (LocalDecider(), "Freefall, see you tomorrow"),
         (LocalDecider(), "Freefall, Freefall!"),
         (LocalDecider(), "Freefall, Freefall, see you tomorrow"),
+        (FakeDecider({"addressed_to_agent": 0.5}), "Freefall, open mail"),
+        (FakeDecider({"addressed_to_agent": 2.0}), "Freefall, open mail"),
         (FakeDecider({"addressed_to_agent": 0.1}), "Freefall, open mail"),
         (SimpleNamespace(decide=AsyncMock(return_value=[])), "Freefall, open mail"),
         (SimpleNamespace(decide=AsyncMock(side_effect=RuntimeError("private text"))), "Freefall, open mail"),

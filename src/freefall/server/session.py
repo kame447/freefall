@@ -260,6 +260,7 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
+        self.wake_check = None
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
@@ -604,6 +605,14 @@ class Session:
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
             await self.emit("error", code="audio", message=failure or _transcription_error(self.cfg.stt, exc))
 
+    async def check_wake(self, token, audio):
+        from ..audio.wake_check import verify_wake
+
+        text, stop = await verify_wake(audio, self.cfg)
+        if self.live is not None or self.guard_tripped():
+            text, stop = "", False
+        await self.emit("wake.checked", token=token, text=text, stop=stop)
+
     async def receive(self, msg):
         if isinstance(msg, bytes):
             self.media(msg)
@@ -639,6 +648,22 @@ class Session:
                 # Readers wake on a push; this frame may only match now that
                 # its capture time is known (_settle, ring.shows_after).
                 self.ring.notify()
+            case "input.wake.check":
+                # Verification is separate from push-to-talk, partial STT, task history
+                # and all action paths. Only the still-listening client can commit.
+                token = d.get("token")
+                if not isinstance(token, str) or not 1 <= len(token) <= 64:
+                    raise ValueError("invalid wake token")
+                if (
+                    self.live is not None
+                    or self.guard_tripped()
+                    or self.audio
+                    or (self.transcription and not self.transcription.done())
+                    or (self.wake_check and not self.wake_check.done())
+                ):
+                    await self.emit("wake.checked", token=token, text="", stop=False)
+                    return
+                self.wake_check = asyncio.create_task(self.check_wake(token, d.get("audio")))
             case "input.audio.end":
                 if self.audio_overflow:
                     self.audio_overflow = False
@@ -1390,7 +1415,7 @@ class Session:
                 # Live `task stop` tool runs this and must finish it).
                 cancelled += self.live.cancel_tools()
             self.fresh_after = self.clock.now()
-            for job in (self.transcription, self.job):
+            for job in (self.wake_check, self.transcription, self.job):
                 if job and not job.done() and job != asyncio.current_task():
                     job.cancel()
                     cancelled.append(job)

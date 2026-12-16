@@ -27,13 +27,11 @@ final class WakeListener {
     private var paused = false
     private var pending = 0
     var blocked: () -> Bool = { true }
-    var greeting: () -> Bool = { false }
-    var onWake: () -> Void = {}
     var onAudio: (Data) -> Void = { _ in }
     var onFailure: () -> Void = {}
 
     func start(deviceID: UInt32?) throws {
-        let p = try WakeProcess.make("stream", input: input, output: output)
+        let p = try WakeProcess.make("verify-stream", input: input, output: output)
         worker = p
         p.terminationHandler = { [weak self] _ in DispatchQueue.main.async { self?.onFailure() } }
         try p.run()
@@ -51,22 +49,18 @@ final class WakeListener {
         worker = nil
     }
 
-    func followUp() { control(70) }
-    func cancelFollowUp() { control(82) }
-
-    private func control(_ byte: UInt8) {
+    func discardAudio() {
         generation += 1
         let writer = input.fileHandleForWriting
-        queue.async { try? writer.write(contentsOf: Data([byte])) }
+        queue.async { try? writer.write(contentsOf: Data([82])) }
     }
 
     private func consume(_ chunk: Data) {
         guard mic.running, chunk.count == 1920 else { return }
         if blocked() || pending >= 30 {
-            if !paused { cancelFollowUp(); paused = true }
+            if !paused { discardAudio(); paused = true }
             return
         }
-        if greeting() { return }
         paused = false
         let token = generation
         let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
@@ -82,7 +76,6 @@ final class WakeListener {
                     guard let self else { return }
                     self.pending -= 1
                     guard self.mic.running, self.generation == token, !self.blocked() else { return }
-                    if n == 1 { self.onWake() }
                     if n > 1 { self.onAudio(data) }
                 }
             } catch {

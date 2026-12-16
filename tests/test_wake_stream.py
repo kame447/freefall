@@ -1,4 +1,4 @@
-"""The acoustic worker must separate the cue before it returns any command."""
+"""Only practice trims audio. The live path must preserve the actual cue."""
 
 import pytest
 
@@ -43,13 +43,23 @@ def test_one_command_with_no_lost_samples(gap):
     assert command in results[0][1]
 
 
-def test_wait_and_stop():
-    stream = ws.Stream(ws.Matcher(bank(), []))
-    assert feed(stream, cue + silence)[0][0] == "solo"
-    assert feed(stream, command + silence)[0][0] == "command"
+def test_no_unprefixed_followup():
+    stream = ws.Stream(ws.Matcher(bank(), []), full_audio=True)
+    assert feed(stream, cue + silence * 2)[0][0] == "solo"
+    assert feed(stream, command + silence)[0][0] == "none"
     feed(stream, cue + silence)
     stream.reset()
     assert feed(stream, command + silence)[0][0] == "none"
+
+
+@pytest.mark.parametrize("gap", [0, 200, 560, 800])
+def test_verification_receives_complete_utterance(gap):
+    stream = ws.Stream(ws.Matcher(bank(), []), full_audio=True)
+    audio = cue + bytes(gap * 48) + command
+    result = feed(stream, audio + silence)
+    assert len(result) == 1
+    assert result[0][0] == "command"
+    assert audio in result[0][1]
 
 
 def test_private_examples(tmp_path):

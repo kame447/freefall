@@ -1,6 +1,6 @@
 # 「フリー」で Freefall を呼び出す
 
-[本家 Freefall](https://github.com/walidboulanouar/freefall) の Mac 版に、声で録音を始める機能を追加しています。「フリー次のタブを開いて」と続けて話せます。「フリー」とだけ呼び、応答を待ってから指示することもできます。手動録音と同じ設定・モデル・操作モードを使います。
+[本家 Freefall](https://github.com/walidboulanouar/freefall) の Mac 版に、毎回「フリー」と呼んで指示する機能を追加しています。「フリー次のタブを開いて」と続けて話せます。短く間を置いても構いません。マイクボタンやショートカットで録音する場合は呼びかけ不要です。
 
 ## 呼びかけを有効にする
 
@@ -17,16 +17,22 @@ open app/build/Freefall.app
 ```
 
 1. 本家と同じ方法でモデルと音声入力を設定し、マイクボタンで指示が通ることを確認します。
-2. Settings → Voice の「フリー」で呼び出す設定をオンにし、マイクの使用を許可します。
-3. 最初は Dry-run で「フリー次のタブを開いて」と話します。単独の「フリー」に応答があったら、9秒以内に指示を始めてください。
+2. メニューバーまたは Settings → Voice で「フリー」で呼び出す設定をオンにし、マイクの使用を許可します。アプリ起動時はオフです。
+3. 最初は Dry-run で「フリー次のタブを開いて」と一息で話します。「フリー」だけでは次の会話を指示として受け付けません。長く間を置いた場合は呼びかけから言い直してください。
+
+### 待ち受け中の動作
+
+- Mac が呼びかけ候補を検出すると、その発話全体を設定済みの文字起こし先へ送ります。外部の文字起こし先を選んだ場合、誤検出した周囲の声も送られ得ます。本人認証は行いません。
+- 発話の先頭に呼びかけがあることを確定した文字起こしで再確認し、呼びかけを除いた部分が操作の指示かどうかを設定済みの判定先（Decider）に確認します。確認できない発話は実行せず、内容をタスク履歴に残しません。メニューには直近の見送りを表示します。
+- メニューバーに「待受」と表示されます。画面ロック、スリープ、ユーザー切り替え、または有効な指示が10分ないと自動でオフになります。待ち受け中は「フリー、ストップ」で停止できます。音声が通らない場合は Esc を1秒以内に2回押してください。
+- 手動録音や Live の間は待ち受けを休止します。誤操作が心配な場所ではオフにするか Dry-run を使ってください。通常の操作モードと確認ルールが適用されます。
+- アプリと Python 側はセットで更新してください。古い Python と接続した場合に手動録音扱いで実行することはありません。
 
 ### 声を登録・練習する（任意）
 
 Settings → Voice →「声を登録・練習する」で「フリー」だけを何通りか登録できます。小声や短めの呼び方も試してください。例文は「フリー」と指示の間を空けずに読みます。登録するのは呼びかけ部分の特徴だけで、例文を覚えさせる必要はありません。
 
 「保存せずに試す」で、呼びかけの検出と切り出した指示の音声を確認できます。練習中は通常セッションを閉じ、画面と音声を外部に送信しません。録音はメモリ内だけで扱います。見本はこのMacに最大32件保存でき、個別にも一括でも削除できます。
-
-待ち受け中は Mac 上で音の特徴だけを照合します。本人認証ではないため、周囲の声にも反応することがあります。呼びかけ後の指示は通常の音声入力と同じ送信先で処理されます。Live 中と手動録音中は待ち受けを休止します。
 
 日本語の文字起こしには [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) もおすすめです。利用するには別途、音声文字起こし用の互換 API などを用意してください。標準の文字起こし設定と操作用 AI の選択肢は本家と同じです。
 
@@ -472,7 +478,7 @@ While Freefall runs, it streams your screen to the model you pick, like other sc
 | What | Whole screen (default) | Private mode (one app) |
 |---|---|---|
 | Screen frames | Every window on the display you use | That app's windows only, the rest black |
-| Voice | While you hold the talk shortcut, during the instruction after a wake cue, or while Live is on | Same |
+| Voice | While you hold the talk shortcut, for the full detected wake candidate (including possible false positives), or while Live is on | Same |
 | Accessibility text | The app being acted on; never password fields | That app only; never password fields |
 
 | Who gets it | What | How often |

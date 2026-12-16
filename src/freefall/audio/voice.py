@@ -22,9 +22,7 @@ from .early import EarlyTranscriber
 from .stt import STT
 from .utterance import clean_transcript
 from .vad import EnergyVAD
-
-# Recognizers can split or hyphenate the name. Strip repeated calls together.
-_WAKE_PREFIX = re.compile(r"^(?:free[ -]?fall(?:[\s,.:;!?–—]+|$))+", re.IGNORECASE)
+from .wake_check import ENGLISH_PREFIX
 
 INTENT_COMPLETE = dq.Question(
     name="intent_complete",
@@ -105,6 +103,12 @@ class VoicePipeline:
         try:
             async with asyncio.timeout(5.0):
                 answers = await self.decider.decide(questions, text=text)
+            if self.require_wake_word:
+                if len(answers) != 1 or answers[0].name != questions[0].name or answers[0].kind != "predicate":
+                    return None, (time.perf_counter() - t0) * 1000
+                value = answers[0].probability
+                if type(value) not in (float, int) or not 0 <= value <= 1:
+                    return None, (time.perf_counter() - t0) * 1000
             probs = [a.probability for a in answers if a.probability is not None]
             return (min(probs) if probs else None), (time.perf_counter() - t0) * 1000
         except Exception:
@@ -181,7 +185,7 @@ class VoicePipeline:
                 fed = False
                 for ev in vad.feed(pcm, emit_speech=partial_due):
                     if ev.kind == "start":
-                        if self.early:
+                        if self.early and not self.require_wake_word:
                             # Starts from the floor the VAD has learned, so a
                             # fan heard before the request is not taken for voice.
                             early = EarlyTranscriber(self.stt, rate, noise_db=vad.noise_db)
@@ -238,7 +242,7 @@ class VoicePipeline:
         if self.require_wake_word:
             # The local decider treats "Freefall" itself as an imperative.
             # Ask about the request without the name, and never log side talk.
-            text, matched = _WAKE_PREFIX.subn("", text.strip(), count=1)
+            text, matched = ENGLISH_PREFIX.subn("", text.strip(), count=1)
             if not matched or not text or self.decider is None:
                 self.events.append(VoiceEvent("ignored", "", time.monotonic() - start, stt_ms=stt_ms))
                 return
@@ -248,7 +252,8 @@ class VoicePipeline:
         # fail closed, so speech nobody judged as addressed never starts a task.
         if p is None:
             self.had_final_decision_failure = True
-        kind = "final" if (p is not None and p >= 0.5) else "ignored"
+        threshold = 0.8 if self.require_wake_word else 0.5
+        kind = "final" if (p is not None and p >= threshold) else "ignored"
         logged = "" if self.require_wake_word and kind == "ignored" else text
         self.events.append(VoiceEvent(kind, logged, time.monotonic() - start, p, stt_ms, dms))
         if kind == "final":

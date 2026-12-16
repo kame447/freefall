@@ -82,6 +82,8 @@ public struct GuideMark: Equatable, Sendable {
 
 /// What the UI (or freefall-client) hears about. All callbacks run on the main queue.
 public struct SessionEvents {
+    public var wakeChecked: (WakeChecked) -> Void = { _ in }
+    public var wakeOff: () -> Void = {}
     public var log: (String) -> Void = { _ in }
     public var connected: (SessionCreated) -> Void = { _ in }
     public var disconnected: (String) -> Void = { _ in }
@@ -119,7 +121,9 @@ public final class ClientSession {
     public let overlay: OverlayController?
     public private(set) var sessionID: String?
     public private(set) var busy = false
-    public private(set) var stopped = false
+    public private(set) var stopped = false {
+        didSet { if stopped && !oldValue { events.wakeOff() } }
+    }
     private var planning = false
     private var takeoverPending = false
     var acceptsTakeover: Bool {
@@ -420,6 +424,18 @@ public final class ClientSession {
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
     }
 
+    /// A legacy brain rejects this event. It can never queue as push-to-talk.
+    public func checkWake(_ pcm: Data, token: String) {
+        guard !stopped, !pcm.isEmpty, pcm.count <= 16 * 48000 else { return }
+        send(EventType.inputWakeCheck, ["token": token, "audio": pcm.base64EncodedString()])
+    }
+
+    /// Unlike typing, a delayed wake reply must never reset the kill switch.
+    public func submitWake(_ text: String) {
+        guard !stopped, !text.isEmpty else { return }
+        send(EventType.inputTextAppend, ["text": text])
+    }
+
     public func sendAudio(_ chunk: Data, seq: UInt32) {
         connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
     }
@@ -664,6 +680,10 @@ public final class ClientSession {
 
     func handle(_ env: Envelope) {
         switch env.type {
+        case EventType.wakeChecked:
+            if !stopped, env.session == sessionID, let r = try? env.payload(WakeChecked.self) {
+                events.wakeChecked(r)
+            }
         case EventType.sessionCreated:
             if let c = try? env.payload(SessionCreated.self) {
                 sessionID = c.session

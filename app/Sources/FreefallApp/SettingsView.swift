@@ -361,7 +361,7 @@ struct SettingsView: View {
                     .sheet(isPresented: $state.practicingWake, onDismiss: { state.endPractice() }) {
                         WakePractice(state: state)
                     }
-                Text("「フリー次のタブを開いて」と続けて話せます。「フリー」だけなら応答後に指示を話してください。呼びかけはMac内で判定します。")
+                Text("「フリー次のタブを開いて」のように毎回呼びかけます。Macが候補を検出すると、周囲の声も含む発話全体を設定した文字起こし先に送り、呼びかけを除いた指示を判定します。画面ロック時や指示が10分ないときはオフになります。")
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.wakeEnabled { Text(state.wakeNote).font(T.callout) }
                 Text("The microphone opens for the talk keys, wake listening or Live. A chosen microphone that is unplugged falls back to the system default.")

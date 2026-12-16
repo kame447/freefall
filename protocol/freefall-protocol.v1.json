@@ -71,7 +71,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {"enum": [
-          "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
+          "session.create", "input.wake.check", "wake.checked", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
           "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
@@ -86,6 +86,8 @@
       "allOf": [
         {"if": {"properties": {"type": {"const": "session.create"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/SessionCreate"}}}},
         {"if": {"properties": {"type": {"const": "input.text.append"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputTextAppend"}}}},
+        {"if": {"properties": {"type": {"const": "input.wake.check"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/WakeCheck"}}}},
+        {"if": {"properties": {"type": {"const": "wake.checked"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/WakeChecked"}}}},
         {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
         {"if": {"properties": {"type": {"const": "computer.command.results"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/CommandResults"}}}},
         {"if": {"properties": {"type": {"const": "computer.input.nack"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputNack"}}}},
@@ -120,6 +122,25 @@
     "BrainEnvelope": {
       "description": "The brain always fills id, session and ts.",
       "required": ["type", "id", "session", "ts", "data"]
+    },
+    "WakeCheck": {
+      "x-events": ["input.wake.check"], "x-direction": "client-to-brain",
+      "type": "object", "required": ["token", "audio"], "additionalProperties": false,
+      "properties": {
+        "token": {"type": "string", "minLength": 1, "maxLength": 64},
+        "audio": {"type": "string", "maxLength": 1024000, "description": "Complete cue and request, 24 kHz mono PCM16, base64. Verification only."}
+      },
+      "examples": [{"token": "one", "audio": "AAA="}]
+    },
+    "WakeChecked": {
+      "x-events": ["wake.checked"], "x-direction": "brain-to-client", "x-swift": "WakeChecked",
+      "type": "object", "required": ["token", "text", "stop"], "additionalProperties": false,
+      "properties": {
+        "token": {"type": "string", "minLength": 1, "maxLength": 64},
+        "text": {"type": "string", "description": "Empty unless verified. No transcript on rejection."},
+        "stop": {"type": "boolean"}
+      },
+      "examples": [{"token": "one", "text": "", "stop": false}]
     },
     "Empty": {
       "x-events": ["input.audio.end", "live.stop"], "x-direction": "client-to-brain",

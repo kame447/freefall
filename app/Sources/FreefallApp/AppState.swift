@@ -317,8 +317,19 @@ final class AppState: ObservableObject {
     @Published var status: ConnectionStatus = .off {
         didSet { if oldValue != status { refreshWake() } }
     }
-    @Published var wakeEnabled = UserDefaults.standard.bool(forKey: "freefallWakeEnabled") {
-        didSet { defaults.set(wakeEnabled, forKey: "freefallWakeEnabled"); refreshWake() }
+    // Explicit opt-in for this session. Never inherit an old always-on preference.
+    @Published var wakeEnabled = false {
+        didSet {
+            if wakeEnabled {
+                // Only an explicit switch-on can rearm after a stop.
+                if session?.stopped == true { session?.resumeInput() }
+                armWakeTimeout()
+            } else {
+                wakeTimer?.invalidate()
+                wakeTimer = nil
+            }
+            refreshWake()
+        }
     }
     @Published var wakeNote = ""
     @Published var practicingWake = false
@@ -343,7 +354,39 @@ final class AppState: ObservableObject {
     }
     private var wake: WakeListener?
 
+    private var wakeTimer: Timer?
+    private var wakeCheck = WakeCheckState()
+    var wakeRunning: Bool { wake != nil }
+
+    private func armWakeTimeout() {
+        wakeTimer?.invalidate()
+        wakeTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: false) { [weak self] _ in
+            self?.wakeEnabled = false
+        }
+    }
+
+    private func checkedWake(_ result: WakeChecked) {
+        guard let listener = wake, let session, wakeEnabled, disclosureAccepted,
+              wakeCheck.consume(result.token) else { return }
+        guard !listener.blocked() else {
+            wakeNote = "待ち受け中・前の音声は見送りました"
+            return
+        }
+        if result.stop {
+            stop()
+            return
+        }
+        guard !result.text.isEmpty, current == nil, !wakeCheck.stopOnly else {
+            wakeNote = "待ち受け中・前の音声は見送りました"
+            return
+        }
+        armWakeTimeout()
+        wakeNote = "待ち受け中"
+        session.submitWake(result.text)
+    }
+
     func stopWake() {
+        wakeCheck = WakeCheckState()
         wake?.stop()
         wake = nil
         wakeNote = ""
@@ -368,20 +411,20 @@ final class AppState: ObservableObject {
         wake = listener
         listener.blocked = { [weak self] in
             guard let self else { return true }
-            return self.current != nil ||
-                self.session?.stopped != false || self.session?.isSpeaking == true ||
+            return self.wakeCheck.pending || self.session?.stopped != false || self.session?.isSpeaking == true ||
                 self.listening || self.live || self.status != .connected
-        }
-        listener.onWake = { [weak self] in
-            self?.overlay.model.say("はい、どうぞ")
-            NSSound.beep()
         }
         listener.onAudio = { [weak self, weak listener] data in
             guard let self, let listener, self.wake === listener, !listener.blocked(),
                   self.disclosureAccepted, let session = self.session else { return }
-            self.audioSeq &+= 1
-            session.sendAudio(data, seq: self.audioSeq)
-            session.endAudio()
+            listener.discardAudio()
+            let token = self.wakeCheck.begin(stopOnly: self.current != nil)
+            self.wakeNote = "呼びかけと指示を確認中"
+            session.checkWake(data, token: token)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                guard let self, self.wakeCheck.cancel(token) else { return }
+                self.wakeNote = "待ち受け中・確認が時間切れになりました"
+            }
         }
         listener.onFailure = { [weak self, weak listener] in
             guard let self, let listener, self.wake === listener else { return }
@@ -584,7 +627,7 @@ final class AppState: ObservableObject {
     var sharedApp: String? { privateApp.isEmpty ? nil : privateApp }
 
     var menuBarActivity: MenuBarActivity {
-        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || live)
+        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || live || wakeRunning)
     }
 
     /// The streaming indicator line, while connected.
@@ -820,6 +863,14 @@ final class AppState: ObservableObject {
     /// What the app does with a session's events. Separate from opening it,
     /// so tests can drive a session that never connects anywhere.
     func wire(_ s: ClientSession) {
+        s.events.wakeOff = { [weak self, weak s] in
+            guard let self, let s, self.session === s, self.wakeEnabled else { return }
+            self.wakeEnabled = false
+        }
+        s.events.wakeChecked = { [weak self, weak s] result in
+            guard let self, let s, self.session === s else { return }
+            self.checkedWake(result)
+        }
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
@@ -886,6 +937,11 @@ final class AppState: ObservableObject {
         guard !practicingWake else { return }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        if let wake {
+            wake.discardAudio()
+            wakeCheck = WakeCheckState()
+            wakeNote = "待ち受け中"
+        }
         if let session, status == .connected, disclosureAccepted {
             session.sendText(t, replay: replay)  // also resumes input after a stop
         } else {
@@ -953,6 +1009,7 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        if wakeEnabled { wakeEnabled = false }
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         session?.userStop()
     }
@@ -1163,6 +1220,12 @@ final class AppState: ObservableObject {
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
+        if t.state == "active" {
+            wakeCheck.markBusy()
+            wake?.discardAudio()
+        } else if current?.id == t.task_id {
+            wake?.discardAudio()
+        }
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),

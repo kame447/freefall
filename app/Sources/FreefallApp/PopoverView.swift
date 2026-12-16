@@ -32,6 +32,13 @@ struct PopoverView: View {
             }
             if state.status == .connected {
                 sending.padding(.horizontal, 14).padding(.bottom, 10)
+                Toggle(isOn: $state.wakeEnabled) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("「フリー」で呼び出す").font(T.label)
+                        Text("候補の音声全体を文字起こし先へ送信").font(T.caption)
+                    }
+                }
+                    .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 14).padding(.bottom, 6)
                 if state.wakeEnabled && !state.wakeNote.isEmpty {
                     Text(state.wakeNote).font(T.caption).foregroundStyle(P.ink2).padding(.bottom, 6)
                 }

@@ -79,6 +79,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item.button?.setAccessibilityLabel("Freefall")
         statusItem = item
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(endHandsFree(_:)), name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(endHandsFree(_:)), name: name, object: nil)
+        }
 
         popover.behavior = .transient
         popover.delegate = self
@@ -87,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
-            .combineLatest(state.$label, state.$listening)
+            .combineLatest(state.$label, state.$listening, state.$wakeNote)
             .sink { [weak self] _ in
                 // Published emits before the properties are set.
                 DispatchQueue.main.async { self?.refreshIndicator() }
@@ -304,6 +309,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             : (held ? SystemShortcuts.note(talk) : nil)
     }
 
+    @objc private func endHandsFree(_ notification: Notification) {
+        if state.wakeEnabled { state.wakeEnabled = false }
+    }
+
     func applicationWillTerminate(_ n: Notification) {
         state.stopWake()
         state.session?.close()
@@ -321,9 +330,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if state.status == .connected {
             item.length = NSStatusItem.variableLength
             b.imagePosition = .imageLeading
-            b.title = " " + state.menuBarTitle
+            b.title = (state.wakeRunning ? " 🎙 待受 " : " ") + state.menuBarTitle
             b.toolTip = "\(state.sendingText). Hold \(state.companion.talk.display) to talk."
-            b.setAccessibilityLabel("Freefall\(word). \(state.sendingText)")
+            b.setAccessibilityLabel((state.wakeRunning ? "待ち受け中 " : "") + "Freefall\(word). \(state.sendingText)")
         } else {
             item.length = NSStatusItem.squareLength
             b.title = ""

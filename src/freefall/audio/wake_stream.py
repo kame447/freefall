@@ -62,7 +62,8 @@ class Stream:
     match a negative template (e.g. フリー素材). Never dispatch a partial.
     """
 
-    def __init__(self, matcher):
+    def __init__(self, matcher, *, full_audio=False):
+        self.full_audio = full_audio
         self.matcher = matcher
         self.floor = 45.0
         self.levels = [18.0] * 8
@@ -70,15 +71,13 @@ class Stream:
 
     def reset(self):
         self.buf = bytearray()
-        self.voiced = self.quiet = self.wait = 0
+        self.voiced = self.quiet = 0
         self.best = None
         self.veto = False
         self.discard = False
 
     def finish(self):
         buf = bytes(self.buf)
-        if self.wait:
-            return "command", buf, None
         if self.veto or self.best is None:
             return "none", b"", None
         _, cut, item = self.best
@@ -106,8 +105,6 @@ class Stream:
             return
         if not self.voiced and not active:
             self.floor = max(18, min(180, 0.92 * self.floor + 0.08 * rms))
-            if self.wait:
-                self.wait -= 1
             self.buf.extend(chunk)
             del self.buf[: -3 * CHUNK]
             return
@@ -117,7 +114,7 @@ class Stream:
             self.reset()
             self.discard = True
             return
-        if not self.wait and len(self.buf) <= 48000 * 1.7 and self.quiet <= 1:
+        if len(self.buf) <= 48000 * 1.7 and self.quiet <= 1:
             for length in (len(self.buf) - 2 * HOP, len(self.buf)):
                 if length < 8640:
                     continue
@@ -137,9 +134,13 @@ class Stream:
         if self.quiet < 12:
             return
         result = self.finish() if self.voiced >= 3 else ("none", b"", None)
+        # Allow a short pause *inside* a request. A completed call alone
+        # never arms a later utterance. Practice still previews just the tail.
+        if result[0] == "solo" and self.quiet < 24:
+            return
+        if result[0] == "command" and self.full_audio:
+            result = ("command", bytes(self.buf), result[2])
         self.reset()
-        if result[0] == "solo":
-            self.wait = 225
         return result
 
 
@@ -158,7 +159,7 @@ def practice(mode, pcm, bank, path=PROFILE):
         matcher = Matcher(bank, rows)
         stream = Stream(matcher)
         result = None
-        for i in range(0, len(pcm) + 12 * CHUNK, CHUNK):
+        for i in range(0, len(pcm) + 24 * CHUNK, CHUNK):
             result = stream.feed(pcm[i : i + CHUNK].ljust(CHUNK, b"\0"))
             if result:
                 break
@@ -183,28 +184,26 @@ def practice(mode, pcm, bank, path=PROFILE):
 
 
 def main():
-    # A + 40 ms PCM -> little-endian 0 (idle), 1 (ack), or byte count + command.
-    # R cancels pending audio; F opens the optional follow-up window.
+    # R drops the partial utterance. Only complete, cue-inclusive audio
+    # leaves the detector. Use a separate mode from the old command-only pipe.
     mode = sys.argv[1]
     bank = read_bank()
-    if mode != "stream":
+    if mode == "stream":
+        return  # incompatible legacy client: never feed unverified push-to-talk
+    if mode != "verify-stream":
         print(json.dumps(practice(mode, sys.stdin.buffer.read(48000 * 8), bank)))
         return
-    stream = Stream(Matcher(bank, personal(PROFILE)))
+    stream = Stream(Matcher(bank, personal(PROFILE)), full_audio=True)
     source = sys.stdin.buffer
     while op := source.read(1):
         if op == b"R":
             stream.reset()
             continue
-        if op == b"F":
-            stream.reset()
-            stream.wait = 200
-            continue
         chunk = source.read(CHUNK)
         if op != b"A" or len(chunk) != CHUNK:
             return
-        kind, data, _ = stream.feed(chunk) or ("none", b"", None)
-        sys.stdout.buffer.write(struct.pack("<I", 1 if kind == "solo" else len(data)) + data)
+        _, data, _ = stream.feed(chunk) or ("none", b"", None)
+        sys.stdout.buffer.write(struct.pack("<I", len(data)) + data)
         sys.stdout.buffer.flush()
 
 

@@ -96,7 +96,7 @@ private final class PracticeRecorder: ObservableObject {
                     self.preview = Data(pcm.dropFirst(start))
                 }
                 switch result.kind {
-                case "solo": self.note = "「フリー」を検出しました。指示を待つ状態です。"
+                case "solo": self.note = "「フリー」を検出しました。操作するときは続けて指示を話してください。"
                 case "command": self.note = "呼びかけと指示を検出しました。指示の出だしを確認できます。"
                 case "none": self.note = "呼びかけを検出できませんでした。"
                 case "full": self.note = "登録上限です。不要な見本を削除してください。"
