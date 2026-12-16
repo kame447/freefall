@@ -81,6 +81,13 @@ pub struct InputTextAppend {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct WakeCheck {
+    pub token: String,
+    pub audio: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Empty {}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -348,6 +355,7 @@ pub struct DrawEvent {
 pub enum ClientEvent {
     SessionCreate(SessionCreate),
     InputTextAppend(InputTextAppend),
+    WakeCheck(WakeCheck),
     InputAudioEnd,
     CommandResults(CommandResults),
     InputNack(InputNack),
@@ -386,6 +394,7 @@ impl ClientEvent {
         Ok(match kind {
             ev::SESSION_CREATE => ClientEvent::SessionCreate(d(kind, data)?),
             ev::INPUT_TEXT_APPEND => ClientEvent::InputTextAppend(d(kind, data)?),
+            ev::INPUT_WAKE_CHECK => ClientEvent::WakeCheck(d(kind, data)?),
             ev::INPUT_AUDIO_END => d::<Empty>(kind, data).map(|_| ClientEvent::InputAudioEnd)?,
             ev::COMMAND_RESULTS => ClientEvent::CommandResults(d(kind, data)?),
             ev::INPUT_NACK => ClientEvent::InputNack(d(kind, data)?),
@@ -413,6 +422,7 @@ impl ClientEvent {
         match self {
             ClientEvent::SessionCreate(_) => ev::SESSION_CREATE,
             ClientEvent::InputTextAppend(_) => ev::INPUT_TEXT_APPEND,
+            ClientEvent::WakeCheck(_) => ev::INPUT_WAKE_CHECK,
             ClientEvent::InputAudioEnd => ev::INPUT_AUDIO_END,
             ClientEvent::CommandResults(_) => ev::COMMAND_RESULTS,
             ClientEvent::InputNack(_) => ev::INPUT_NACK,
@@ -573,6 +583,15 @@ pub struct LiveActivity {
     pub active: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<bool>,
+}
+
+/// Verification reply only. Clients without a matching pending wake ignore it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WakeChecked {
+    pub token: String,
+    pub text: String,
+    pub stop: bool,
 }
 
 /// One brain envelope as JSON text: brain frames always carry id, session and ts.
