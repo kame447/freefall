@@ -141,12 +141,12 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
             if mode != oldValue, let active = session {
-                active.close()
+                let reconnect = status == .connected || status == .connecting || wakeEnabled || live
+                // Detach first. Closing the old transport is not a user stop.
                 session = nil
+                active.close()
                 status = .off
-                // Live sends no request that would reconnect: without a new
-                // session its open mic would stream to nothing.
-                if live { connect() }
+                if reconnect { connect() }
             }
         }
     }
@@ -315,15 +315,30 @@ final class AppState: ObservableObject {
     var pasteboard: PasteboardWriting = SystemPasteboard()
 
     @Published var status: ConnectionStatus = .off {
-        didSet { if oldValue != status { refreshWake() } }
+        didSet {
+            guard status != oldValue else { return }
+            if case .unreachable = status, wakeEnabled { wakeEnabled = false }
+            refreshWake()
+        }
     }
     // Explicit opt-in for this session. Never inherit an old always-on preference.
     @Published var wakeEnabled = false {
         didSet {
             if wakeEnabled {
-                // Only an explicit switch-on can rearm after a stop.
-                if session?.stopped == true { session?.resumeInput() }
                 armWakeTimeout()
+                // Unlike a typed request, a wake listener cannot send anything
+                // until it has a session. Start one on explicit opt-in.
+                if !practicingWake && !live && !listening {
+                    switch status {
+                    case .off, .unreachable:
+                        connect()
+                        return
+                    case .connecting:
+                        return
+                    case .connected:
+                        if session?.stopped == true { session?.resumeInput() }
+                    }
+                }
             } else {
                 wakeTimer?.invalidate()
                 wakeTimer = nil
@@ -715,8 +730,9 @@ final class AppState: ObservableObject {
         reconnectWork = nil
         let attempt = UUID()
         connectionAttempt = attempt
-        session?.close()
+        let previous = session
         session = nil
+        previous?.close()
         brainReportsVoiceLocal = nil  // the next brain says for itself
         // Nothing is captured or sent before the user accepted the disclosure.
         guard disclosureAccepted else {

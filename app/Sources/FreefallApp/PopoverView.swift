@@ -27,11 +27,17 @@ struct PopoverView: View {
     var body: some View {
         VStack(spacing: 0) {
             header.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
-            if let note = state.brainNote, state.status != .connected {
+            if state.status == .off && !state.practicingWake {
+                Button("Connect") { state.connect() }.buttonStyle(LinkButton()).padding(.bottom, 8)
+            } else if case .unreachable(let reason) = state.status {
+                brainProblem(reason).padding(.horizontal, 14).padding(.bottom, 10)
+            } else if let note = state.brainNote, state.status == .connecting {
                 brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
             }
             if state.status == .connected {
                 sending.padding(.horizontal, 14).padding(.bottom, 10)
+            }
+            if !state.practicingWake && !state.live {
                 Toggle(isOn: $state.wakeEnabled) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("「フリー」で呼び出す").font(T.label)
