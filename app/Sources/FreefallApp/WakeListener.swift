@@ -16,7 +16,7 @@ final class WakeListener {
     var onAudio: (Data) -> Void = { _ in }
     var onFailure: () -> Void = {}
 
-    func start() throws {
+    func start(deviceID: UInt32?) throws {
         guard let install = BrainProcess.readInstall(), let python = install.python, let root = install.root else {
             throw CocoaError(.fileNoSuchFile)
         }
@@ -30,6 +30,7 @@ final class WakeListener {
         worker.terminationHandler = { [weak self] _ in DispatchQueue.main.async { self?.onFailure() } }
         try worker.run()
         mic.onChunk = { [weak self] chunk in DispatchQueue.main.async { self?.consume(chunk) } }
+        mic.deviceID = deviceID
         try mic.start()
     }
 

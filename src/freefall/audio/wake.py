@@ -1,4 +1,5 @@
 """Local wake detection only. No transcription, app routing, GUI or model calls."""
+
 import sys
 
 from .keyword import features, matches_bank, read_bank

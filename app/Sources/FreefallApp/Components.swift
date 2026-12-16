@@ -2,9 +2,6 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-// CLT 27.2 ships the property wrapper but not the SwiftUI State macro.
-typealias ViewState<Value> = SwiftUI.State<Value>
-
 typealias P = Theme.Palette
 typealias T = Theme.Typography
 
@@ -174,7 +171,10 @@ struct CanopySwitch: ToggleStyle {
                 .animation(Theme.Motion.snappy, value: configuration.isOn)
             }
             .buttonStyle(.plain)
-            .accessibilityValue(configuration.isOn ? "on" : "off")
+        }
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch)
         }
     }
 }
